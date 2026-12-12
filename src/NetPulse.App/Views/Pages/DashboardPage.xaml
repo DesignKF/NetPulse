@@ -528,26 +528,73 @@
                 <ColumnDefinition Width="*" />
               </Grid.ColumnDefinitions>
 
-              <Border Grid.Column="0" Padding="10" Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="6">
+              <Border Grid.Column="0" Padding="8" Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="6">
                 <StackPanel HorizontalAlignment="Center">
-                  <TextBlock HorizontalAlignment="Center" FontSize="18" FontWeight="Bold" Text="{Binding ViewModel.ActiveAppsCount, Mode=OneWay}" />
-                  <TextBlock HorizontalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Apps" />
+                  <TextBlock HorizontalAlignment="Center" FontSize="17" FontWeight="Bold" Text="{Binding ViewModel.ActiveAppsCount, Mode=OneWay}" />
+                  <TextBlock HorizontalAlignment="Center" FontSize="10.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Apps" />
                 </StackPanel>
               </Border>
-              <Border Grid.Column="2" Padding="10" Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="6">
+              <Border Grid.Column="2" Padding="8" Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="6">
                 <StackPanel HorizontalAlignment="Center">
-                  <TextBlock HorizontalAlignment="Center" FontSize="18" FontWeight="Bold" Text="{Binding ViewModel.ActiveConnectionsCount, Mode=OneWay}" />
-                  <TextBlock HorizontalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Sockets" />
+                  <TextBlock HorizontalAlignment="Center" FontSize="17" FontWeight="Bold" Foreground="{StaticResource BlockedBrush}" Text="{Binding ViewModel.BlockedAppsCount, Mode=OneWay}" />
+                  <TextBlock HorizontalAlignment="Center" FontSize="10.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Blocked" />
                 </StackPanel>
               </Border>
-              <Border Grid.Column="4" Padding="10" Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="6">
+              <Border Grid.Column="4" Padding="8" Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="6">
                 <StackPanel HorizontalAlignment="Center">
-                  <TextBlock HorizontalAlignment="Center" FontSize="18" FontWeight="Bold" Foreground="{StaticResource BlockedBrush}" Text="{Binding ViewModel.BlockedAppsCount, Mode=OneWay}" />
-                  <TextBlock HorizontalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Blocked" />
+                  <TextBlock HorizontalAlignment="Center" FontSize="17" FontWeight="Bold" Foreground="{StaticResource WarningAccentBrush}" Text="{Binding ViewModel.UnreadAlertsCount, Mode=OneWay}" />
+                  <TextBlock HorizontalAlignment="Center" FontSize="10.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Alerts" />
                 </StackPanel>
               </Border>
             </Grid>
 
+            <Grid Margin="0,0,0,12">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+              <Border Grid.Column="0" Padding="8" Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="6">
+                <StackPanel HorizontalAlignment="Center">
+                  <TextBlock HorizontalAlignment="Center" FontSize="16" FontWeight="Bold" Text="{Binding ViewModel.ActiveQuotasCount, Mode=OneWay}" />
+                  <TextBlock HorizontalAlignment="Center" FontSize="10.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Active Quotas" />
+                </StackPanel>
+              </Border>
+              <Border Grid.Column="2" Padding="8" Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="6">
+                <StackPanel HorizontalAlignment="Center">
+                  <TextBlock HorizontalAlignment="Center" FontSize="16" FontWeight="Bold" Text="{Binding ViewModel.ThrottledAppsCount, Mode=OneWay}" />
+                  <TextBlock HorizontalAlignment="Center" FontSize="10.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Throttled" />
+                </StackPanel>
+              </Border>
+            </Grid>
+
+            <ui:Button
+              Margin="0,0,0,8"
+              HorizontalAlignment="Stretch"
+              Command="{Binding ViewModel.ToggleLockdownCommand}"
+              Content="{Binding ViewModel.LockdownActionText, Mode=OneWay}"
+            >
+              <ui:Button.Style>
+                <Style BasedOn="{StaticResource {x:Type ui:Button}}" TargetType="ui:Button">
+                  <Setter Property="Appearance" Value="Secondary" />
+                  <Setter Property="Icon" Value="{ui:SymbolIcon ShieldProhibited24}" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding ViewModel.IsLockdownActive}" Value="True">
+                      <Setter Property="Appearance" Value="Danger" />
+                      <Setter Property="Icon" Value="{ui:SymbolIcon LockOpen24}" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </ui:Button.Style>
+            </ui:Button>
+
+            <ui:Button
+              Margin="0,0,0,8"
+              HorizontalAlignment="Stretch"
+              Command="{Binding ViewModel.OpenAlertsCommand}"
+              Content="Quotas &amp; Alerts"
+              Icon="{ui:SymbolIcon Alert24}"
+            />
             <ui:Button
               Margin="0,0,0,8"
               HorizontalAlignment="Stretch"

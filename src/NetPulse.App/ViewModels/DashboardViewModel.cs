@@ -57,6 +57,21 @@ public sealed partial class DashboardViewModel : ObservableObject, INavigationAw
     private int _blockedAppsCount;
 
     [ObservableProperty]
+    private int _unreadAlertsCount;
+
+    [ObservableProperty]
+    private int _activeQuotasCount;
+
+    [ObservableProperty]
+    private int _throttledAppsCount;
+
+    [ObservableProperty]
+    private bool _isLockdownActive;
+
+    [ObservableProperty]
+    private string _lockdownActionText = "Enable Panic Lockdown";
+
+    [ObservableProperty]
     private string _interfaceName = "Detecting...";
 
     [ObservableProperty]
@@ -164,6 +179,28 @@ public sealed partial class DashboardViewModel : ObservableObject, INavigationAw
     private void OpenHistory() => _navigationService.Navigate(typeof(HistoryPage));
 
     [RelayCommand]
+    private void OpenAlerts() => _navigationService.Navigate(typeof(AlertsPage));
+
+    [RelayCommand]
+    private async Task ToggleLockdownAsync()
+    {
+        try
+        {
+            await _trackerEngine.SetLockdownModeAsync(!_trackerEngine.IsLockdownActive);
+            RefreshDashboard();
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            _snackbarService.Show(
+                "Administrator Required",
+                ex.Message,
+                ControlAppearance.Caution,
+                new SymbolIcon(SymbolRegular.Warning24),
+                TimeSpan.FromSeconds(4));
+        }
+    }
+
+    [RelayCommand]
     private async Task ToggleAppBlockAsync(AppRowViewModel? row)
     {
         if (row is null)
@@ -236,6 +273,11 @@ public sealed partial class DashboardViewModel : ObservableObject, INavigationAw
         ActiveAppsCount = stats.ActiveAppsCount;
         ActiveConnectionsCount = stats.ActiveConnectionsCount;
         BlockedAppsCount = stats.BlockedAppsCount;
+        UnreadAlertsCount = stats.UnreadAlertsCount;
+        ActiveQuotasCount = stats.ActiveQuotasCount;
+        ThrottledAppsCount = stats.ThrottledAppsCount;
+        IsLockdownActive = stats.IsLockdownActive;
+        LockdownActionText = IsLockdownActive ? "Disable Panic Lockdown" : "Enable Panic Lockdown";
         MonitoringMode = stats.MonitoringMode;
 
         var nic = _trackerEngine.GetPrimaryInterface();

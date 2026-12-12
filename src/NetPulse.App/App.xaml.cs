@@ -39,7 +39,15 @@ public partial class App : Application
             services.AddSingleton<IProcessMetadataProvider, WindowsProcessMetadataProvider>();
             services.AddSingleton<IConnectionInspector, WindowsConnectionInspector>();
             services.AddSingleton<IFirewallController, WindowsFirewallController>();
+            services.AddSingleton<IBandwidthThrottleController, WindowsQosThrottleController>();
             services.AddSingleton<IStartupManager, RegistryStartupManager>();
+            services.AddSingleton<IUpdateApplier, WindowsUpdateApplier>();
+            services.AddSingleton<IUpdateService>(sp =>
+            {
+                var ver = typeof(App).Assembly.GetName().Version;
+                var versionStr = ver is not null ? $"{ver.Major}.{ver.Minor}.{ver.Build}" : "1.1.0";
+                return new GitHubUpdateService(versionStr, sp.GetRequiredService<ISettingsService>());
+            });
             services.AddSingleton<SimulatedNetworkMonitor>();
 
             services.AddSingleton<INetworkTrafficMonitor>(sp =>
@@ -56,11 +64,13 @@ public partial class App : Application
                 sp.GetRequiredService<IConnectionInspector>(),
                 sp.GetRequiredService<ISettingsService>(),
                 ElevationHelper.IsAdministrator(),
-                sp.GetRequiredService<SimulatedNetworkMonitor>()));
+                sp.GetRequiredService<SimulatedNetworkMonitor>(),
+                throttleController: sp.GetRequiredService<IBandwidthThrottleController>()));
 
             // UI utilities
             services.AddSingleton<AppIconCache>();
             services.AddSingleton<ThemeManagerService>();
+            services.AddSingleton<AppUpdateCoordinator>();
 
             // Windows & Pages
             services.AddSingleton<INavigationWindow, MainWindow>();
@@ -74,6 +84,8 @@ public partial class App : Application
             services.AddSingleton<FirewallViewModel>();
             services.AddSingleton<ConnectionsPage>();
             services.AddSingleton<ConnectionsViewModel>();
+            services.AddSingleton<AlertsPage>();
+            services.AddSingleton<AlertsViewModel>();
             services.AddSingleton<HistoryPage>();
             services.AddSingleton<HistoryViewModel>();
             services.AddSingleton<SettingsPage>();

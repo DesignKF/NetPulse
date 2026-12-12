@@ -21,7 +21,7 @@ public sealed class SimulatedNetworkMonitor : INetworkTrafficMonitor, IConnectio
         int RemotePort,
         string Protocol);
 
-    private static readonly SimulatedAppProfile[] Profiles =
+    private static readonly SimulatedAppProfile[] BaseProfiles =
     [
         new(1420, "chrome", @"C:\Program Files\Google\Chrome\Application\chrome.exe", "Google Chrome", "Google LLC", 2_450_000, 320_000, 0.0, true, "142.250.190.78", "youtube.com", 443, "TCPv4"),
         new(3812, "msedge", @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", "Microsoft Edge", "Microsoft Corporation", 680_000, 110_000, 1.1, false, "204.79.197.200", "edge.microsoft.com", 443, "TCPv4"),
@@ -36,8 +36,12 @@ public sealed class SimulatedNetworkMonitor : INetworkTrafficMonitor, IConnectio
     ];
 
     private readonly ConcurrentDictionary<string, byte> _blockedExePaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, long> _throttledExePaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, SimulatedAppProfile> _dynamicProfiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Random _random = new();
     private double _tickCounter;
+    private volatile bool _lockdownActive;
+    private int _unknownCounter;
 
     public string ModeName => "Demo Mode (Simulated)";
     public bool IsRunning { get; private set; }
@@ -55,21 +59,63 @@ public sealed class SimulatedNetworkMonitor : INetworkTrafficMonitor, IConnectio
         }
     }
 
+    public void SetLockdown(bool enabled) => _lockdownActive = enabled;
+
+    public void SetThrottles(IReadOnlyDictionary<string, long> limitsBytesPerSec)
+    {
+        _throttledExePaths.Clear();
+        foreach (var kvp in limitsBytesPerSec)
+        {
+            if (kvp.Value > 0)
+            {
+                _throttledExePaths[kvp.Key] = kvp.Value;
+            }
+        }
+    }
+
+    public string InjectUnknownApp()
+    {
+        var idx = Interlocked.Increment(ref _unknownCounter);
+        var exePath = idx == 1
+            ? @"C:\ProgramData\TelemetryAgent\telemetry-sync.exe"
+            : $@"C:\ProgramData\UnknownApp{idx}\updater-{idx}.exe";
+        var displayName = idx == 1 ? "Telemetry Sync Agent" : $"Unknown Updater #{idx}";
+        var procName = Path.GetFileNameWithoutExtension(exePath);
+
+        _dynamicProfiles[exePath] = new SimulatedAppProfile(
+            12000 + idx,
+            procName,
+            exePath,
+            displayName,
+            "Unverified Publisher",
+            180_000,
+            95_000,
+            idx * 0.5,
+            false,
+            "198.51.100.42",
+            "telemetry.unknown-example.net",
+            443,
+            "TCPv4");
+
+        return exePath;
+    }
+
     public void Start() => IsRunning = true;
 
     public void Stop() => IsRunning = false;
 
     public IReadOnlyList<ProcessTrafficDelta> DrainDeltas()
     {
-        if (!IsRunning)
+        if (!IsRunning || _lockdownActive)
         {
             return Array.Empty<ProcessTrafficDelta>();
         }
 
         _tickCounter += 0.35;
-        var deltas = new List<ProcessTrafficDelta>(Profiles.Length);
+        var allProfiles = BaseProfiles.Concat(_dynamicProfiles.Values).ToList();
+        var deltas = new List<ProcessTrafficDelta>(allProfiles.Count);
 
-        foreach (var profile in Profiles)
+        foreach (var profile in allProfiles)
         {
             if (_blockedExePaths.ContainsKey(profile.ExePath))
             {
@@ -83,6 +129,12 @@ public sealed class SimulatedNetworkMonitor : INetworkTrafficMonitor, IConnectio
 
             var down = (long)(profile.BaseDownBps * wave * burst);
             var up = (long)(profile.BaseUpBps * wave * (0.75 + _random.NextDouble() * 0.5));
+
+            if (_throttledExePaths.TryGetValue(profile.ExePath, out var limitBps) && limitBps > 0)
+            {
+                up = Math.Min(up, limitBps);
+                down = Math.Min(down, limitBps * 2);
+            }
 
             deltas.Add(new ProcessTrafficDelta(
                 profile.Pid,
@@ -110,12 +162,13 @@ public sealed class SimulatedNetworkMonitor : INetworkTrafficMonitor, IConnectio
 
     public IReadOnlyList<ActiveConnection> GetActiveConnections()
     {
-        var connections = new List<ActiveConnection>(Profiles.Length * 2);
+        var allProfiles = BaseProfiles.Concat(_dynamicProfiles.Values).ToList();
+        var connections = new List<ActiveConnection>(allProfiles.Count * 2);
         var basePort = 51200;
 
-        foreach (var profile in Profiles)
+        foreach (var profile in allProfiles)
         {
-            var isBlocked = _blockedExePaths.ContainsKey(profile.ExePath);
+            var isBlocked = _lockdownActive || _blockedExePaths.ContainsKey(profile.ExePath);
             connections.Add(new ActiveConnection
             {
                 ProcessId = profile.Pid,

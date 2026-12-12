@@ -141,8 +141,8 @@
               <ColumnDefinition Width="105" />
               <ColumnDefinition Width="95" />
               <ColumnDefinition Width="55" />
-              <ColumnDefinition Width="115" />
-              <ColumnDefinition Width="118" />
+              <ColumnDefinition Width="128" />
+              <ColumnDefinition Width="152" />
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="1" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Application" />
             <TextBlock Grid.Column="2" HorizontalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Pulse" />
@@ -151,7 +151,7 @@
             <TextBlock Grid.Column="5" HorizontalAlignment="Right" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Total" />
             <TextBlock Grid.Column="6" HorizontalAlignment="Right" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Live Speed" />
             <TextBlock Grid.Column="7" HorizontalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Conn" />
-            <TextBlock Grid.Column="8" HorizontalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Firewall" />
+            <TextBlock Grid.Column="8" HorizontalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Firewall / Cap" />
             <TextBlock Grid.Column="9" HorizontalAlignment="Right" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Actions" />
           </Grid>
         </Border>
@@ -195,8 +195,8 @@
                   <ColumnDefinition Width="105" />
                   <ColumnDefinition Width="95" />
                   <ColumnDefinition Width="55" />
-                  <ColumnDefinition Width="115" />
-                  <ColumnDefinition Width="118" />
+                  <ColumnDefinition Width="128" />
+                  <ColumnDefinition Width="152" />
                 </Grid.ColumnDefinitions>
 
                 <Image Width="24" Height="24" HorizontalAlignment="Left" VerticalAlignment="Center" Source="{Binding Icon}" />
@@ -231,6 +231,9 @@
                     <Style TargetType="Border">
                       <Setter Property="Background" Value="{StaticResource AllowedSubtleBrush}" />
                       <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsThrottled}" Value="True">
+                          <Setter Property="Background" Value="{StaticResource WarningSubtleBrush}" />
+                        </DataTrigger>
                         <DataTrigger Binding="{Binding IsBlocked}" Value="True">
                           <Setter Property="Background" Value="{StaticResource BlockedSubtleBrush}" />
                         </DataTrigger>
@@ -242,6 +245,9 @@
                       <Style TargetType="TextBlock">
                         <Setter Property="Foreground" Value="{StaticResource AllowedBrush}" />
                         <Style.Triggers>
+                          <DataTrigger Binding="{Binding IsThrottled}" Value="True">
+                            <Setter Property="Foreground" Value="{StaticResource WarningAccentBrush}" />
+                          </DataTrigger>
                           <DataTrigger Binding="{Binding IsBlocked}" Value="True">
                             <Setter Property="Foreground" Value="{StaticResource BlockedBrush}" />
                           </DataTrigger>
@@ -271,6 +277,14 @@
                       </Style>
                     </ui:Button.Style>
                   </ui:Button>
+
+                  <ui:Button
+                    Margin="0,0,4,0"
+                    Command="{Binding DataContext.ViewModel.TempBlockOneHourCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                    CommandParameter="{Binding}"
+                    Icon="{ui:SymbolIcon Timer20}"
+                    ToolTip="Temporarily block for 1 hour"
+                  />
 
                   <ui:Button
                     Margin="0,0,4,0"

@@ -185,5 +185,9 @@ public sealed class TrafficTrackerEngineTests : IDisposable
             _rules.Clear();
             return Task.CompletedTask;
         }
+
+        public Task<bool> IsLockdownActiveAsync(CancellationToken ct = default) => Task.FromResult(false);
+
+        public Task SetLockdownModeAsync(bool enable, CancellationToken ct = default) => Task.CompletedTask;
     }
 }

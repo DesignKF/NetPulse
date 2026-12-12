@@ -17,6 +17,9 @@ public sealed class AppTrafficSummary
     public bool IsBlockedOutbound { get; set; }
     public bool IsBlockedInbound { get; set; }
     public bool IsBlocked => IsBlockedOutbound || IsBlockedInbound;
+    public DateTime? BlockExpiresAtUtc { get; set; }
+    public bool BlockUntilRestart { get; set; }
+    public long ThrottleLimitBytesPerSec { get; set; }
     public DateTime LastSeenUtc { get; set; }
     public double UsageSharePercent { get; set; }
     public IReadOnlyList<long> SparklineSamples { get; set; } = Array.Empty<long>();

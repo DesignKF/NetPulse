@@ -5,7 +5,7 @@
 ![Framework](https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-**NetPulse** is a modern **Windows 11 Fluent Design** network traffic monitor, long-term usage tracker, per-app firewall blocker, and live socket inspector inspired by NetLimiter and GlassWire.
+**NetPulse** is a modern **Windows 11 Fluent Design** network traffic monitor, long-term usage tracker, per-app firewall blocker, bandwidth controller, and live socket inspector inspired by NetLimiter and GlassWire.
 
 ---
 
@@ -13,26 +13,27 @@
 
 - **Windows 11 Fluent UI (`Mica` Backdrop & Adaptive Themes)**
   - Native Windows 11 styling built with **WPF-UI 4**, rounded corners, crisp Fluent Symbol icons, and **Light / Dark / Follow Windows 11** theme support.
-  - System tray mini-monitor showing live Download/Upload rates in the tooltip with quick-jump context actions and optional **Minimize to Tray**.
+  - System tray mini-monitor showing live Download/Upload rates, Panic Lockdown toggle, quick update check, and optional **Minimize to Tray**.
 - **Real-Time Traffic Dashboard & Smooth Live Graphs**
   - Custom hardware-accelerated smooth area curves (`1m`, `5m`, `15m` windows) with interactive hover crosshairs and per-second throughput tooltips.
-  - KPI overview cards for **Live Download / Upload & Peak**, **Today's Usage**, **30-Day & All-Time Totals**, **Active Apps**, **Open Sockets**, and **Blocked Apps**.
-  - Active network adapter readout (interface name, IPv4, link speed, capture engine).
+  - KPI overview cards for **Live Download / Upload & Peak**, **Today's Usage**, **30-Day & All-Time Totals**, **Active Apps**, **Blocked Apps**, **Alerts**, **Quotas**, and **Throttled Apps**.
 - **Long-Term Multi-Granularity Usage Tracking (SQLite WAL)**
   - Tracks bandwidth continuously across sessions, days, months, and years in `%LocalAppData%\NetPulse\netpulse.db`.
-  - Automatically maintains **Minute** (7d), **Hour** (90d), and **Day** (configurable 90d / 1y / 2y / Unlimited) rollups for fast historical analytics.
-  - Interactive stacked Download/Upload bar chart across **Today (Hourly)**, **Last 7 Days**, **Last 30 Days**, **Last 12 Months**, and **All Time**, filterable by individual app.
-- **Top Bandwidth Consumers & Flexible Sorting**
-  - Sort applications by **Total Bandwidth**, **Downloaded**, **Uploaded**, **Live Speed**, **Active Connections**, **Blocked Status**, or **Name** across any time range.
-  - Inline per-app live sparklines, proportional usage bars, 1-click Block/Unblock, jump-to-connections, and Open Folder actions.
-- **Per-App Firewall Control (Windows Defender Firewall)**
-  - Block or unblock any application's **Outbound** and/or **Inbound** network access independently via native `HNetCfg.FwPolicy2` COM firewall rules.
-  - Add any `.exe` program directly, sync rules with Windows Firewall, or clear all NetPulse rules in one click.
+  - Automatically maintains **Minute** (7d), **Hour** (90d), and **Day** (configurable 90d / 1y / 2y / Unlimited) rollups with CSV and JSON export.
+- **Daily & Monthly Data Quotas with Alerts & Auto-Block**
+  - Set **Daily** or **Monthly** data caps globally or per application with configurable warning thresholds (default 80%), color-coded progress bars, persistent alert logs, and optional **Auto-Block on Exceed**.
+- **Ask-to-Connect New App Detection**
+  - Alerts whenever a previously unseen executable accesses the network with quick **Allow**, **Block Permanently**, or **Block 1 Hour** actions right from the top banner or **Quotas & Alerts** view. Optional **Strict Mode** blocks newly detected apps until approved.
+- **Per-App Firewall, Timed Blocks, & One-Click Panic Lockdown**
+  - Block or unblock any application's **Outbound** and/or **Inbound** network access independently via Windows Defender Firewall (`HNetCfg.FwPolicy2`).
+  - Apply **Timed Temporary Blocks** (**15m**, **1h**, or **Until Restart**) that automatically restore access on expiry.
+  - Toggle **Panic Lockdown** from the Title Bar, Dashboard, Firewall page, or System Tray to immediately block all inbound and outbound system network traffic.
+- **Per-App Outbound Bandwidth Throttling (Windows QoS)**
+  - Throttle individual applications' outbound upload speed (`256 KB/s` to `10 MB/s`) using native Windows QoS policies (`NetQosPolicy` `ActiveStore` on Windows Pro/Enterprise/Education when elevated, and real-time simulation in Demo Mode).
 - **Live Connections & Remote Host Inspector**
-  - Real-time IPv4/IPv6 TCP and UDP socket table (`GetExtendedTcpTable` / `GetExtendedUdpTable`) showing PID, protocol, local/remote endpoints, TCP state pills, and cached non-blocking reverse DNS hostnames (`localhost`, `LAN`, public hostnames).
-- **Export & Demo Mode**
-  - Export application usage and historical time series to **CSV** or **JSON**.
-  - Built-in **Demo Mode** lets you preview live curves, sorting, and simulated app blocking safely even without Administrator elevation.
+  - Real-time IPv4/IPv6 TCP and UDP socket table (`GetExtendedTcpTable` / `GetExtendedUdpTable`) showing PID, protocol, local/remote endpoints, TCP state pills, and cached reverse DNS hostnames.
+- **Automatic In-App Update Checker & Self-Updater**
+  - Checks GitHub Releases on startup or on demand in **Settings**, verifies downloaded binaries against `.sha256` checksums, safely swaps the running executable via an atomic PowerShell updater helper, and restarts NetPulse automatically (preserving elevation when elevated).
 
 ---
 
@@ -40,29 +41,29 @@
 
 | Project | Target | Purpose |
 | --- | --- | --- |
-| [`NetPulse.Core`](src/NetPulse.Core) | `net8.0` | Domain models, `TrafficTrackerEngine`, `SqliteTrafficRepository`, `ByteFormatter`, `CachedDnsResolver`, `DataExporter`, `SimulatedNetworkMonitor` |
-| [`NetPulse.Windows`](src/NetPulse.Windows) | `net8.0-windows` | Kernel ETW monitor (`TraceEvent` `NetworkTCPIP`), non-admin NIC fallback monitor, `iphlpapi.dll` socket inspector, Windows Firewall COM controller, process metadata & startup registry manager |
-| [`NetPulse.App`](src/NetPulse.App) | `net8.0-windows` (WPF) | Windows 11 Fluent UI shell (`FluentWindow`, `NavigationView`, `NotifyIcon`), custom chart controls, MVVM ViewModels & Pages |
-| [`NetPulse.Core.Tests`](tests/NetPulse.Core.Tests) | `net8.0` | xUnit test suite covering SQLite storage, pruning, engine aggregation, DNS caching, formatting, and exports |
-
-### Administrator Privileges & Capture Modes
-
-NetPulse launches cleanly as a standard user (`asInvoker`) so you can immediately browse historical usage, inspect live TCP/UDP sockets, or explore **Demo Mode**. For full OS-level capabilities:
-
-- **Live ETW (Admin):** Uses Event Tracing for Windows (`KernelTraceEventParser.Keywords.NetworkTCPIP`) to count exact TCP/UDP bytes per Process ID across IPv4 and IPv6.
-- **Windows Firewall Blocking:** Requires Administrator privileges to add or remove `NetPulse Firewall` rules in Windows Defender Firewall. Use the built-in **"Restart as Administrator"** button in the top banner whenever needed.
+| [`NetPulse.Core`](src/NetPulse.Core) | `net8.0` | Domain models, `TrafficTrackerEngine`, `SqliteTrafficRepository`, quotas, alerts, Ask-to-Connect, `GitHubUpdateService`, `UpdateScriptBuilder`, `SimulatedNetworkMonitor` |
+| [`NetPulse.Windows`](src/NetPulse.Windows) | `net8.0-windows` | Kernel ETW monitor (`TraceEvent` `NetworkTCPIP`), non-admin NIC fallback, `iphlpapi.dll` socket inspector, Windows Firewall COM controller & Lockdown, Windows QoS throttling, `WindowsUpdateApplier`, startup registry manager |
+| [`NetPulse.App`](src/NetPulse.App) | `net8.0-windows` (WPF) | Windows 11 Fluent UI shell (`FluentWindow`, `NavigationView`, `NotifyIcon`), custom charts, `AlertsPage`, `FirewallPage`, `DashboardPage`, `ApplicationsPage`, `ConnectionsPage`, `HistoryPage`, `SettingsPage` |
+| [`NetPulse.Core.Tests`](tests/NetPulse.Core.Tests) | `net8.0` | xUnit test suite covering SQLite storage, quotas/alerts, timed blocks, Ask-to-Connect, lockdown, throttling, updater SHA-256 verification, and exports |
 
 ---
 
-## Download & Build
+## Download, Updates & Build
 
-### Download Prebuilt Windows Executable
+### Download & Automatic Updates
 
-Every push to `main` builds a self-contained single-file `NetPulse.exe` (`win-x64`) via GitHub Actions:
+1. Download **`NetPulse-win-x64.exe`** from [GitHub Releases](https://github.com/DesignKF/NetPulse/releases) (or from the latest [CI Build artifact](https://github.com/DesignKF/NetPulse/actions/workflows/ci.yml)).
+2. Run `NetPulse-win-x64.exe` (or `NetPulse.exe`) on Windows 11 / Windows 10 (x64).
+3. Whenever a new GitHub Release tag (`v*.*.*`) is published via `.github/workflows/release.yml`, NetPulse notifies you automatically and lets you **Update & Restart Now** in one click without manually visiting GitHub.
 
-1. Open the [**Actions** tab](https://github.com/DesignKF/NetPulse/actions/workflows/ci.yml).
-2. Select the latest green **Build and Test NetPulse** workflow run.
-3. Download the **`NetPulse-win-x64`** artifact and run `NetPulse.exe` on Windows 11 / Windows 10 (x64).
+### Publishing a New Release
+
+Tag and push a release version (or run the **Release NetPulse** workflow manually from GitHub Actions):
+
+```bash
+git tag v1.1.0
+git push origin v1.1.0
+```
 
 ### Build from Source (Windows 10 / 11 with .NET 8 SDK)
 
@@ -70,14 +71,8 @@ Every push to `main` builds a self-contained single-file `NetPulse.exe` (`win-x6
 git clone https://github.com/DesignKF/NetPulse.git
 cd NetPulse
 
-# Run tests
 dotnet test tests/NetPulse.Core.Tests/NetPulse.Core.Tests.csproj -c Release
-
-# Build and run the desktop app
 dotnet run --project src/NetPulse.App/NetPulse.App.csproj -c Release
-
-# Or publish a single-file self-contained executable
-dotnet publish src/NetPulse.App/NetPulse.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/win-x64
 ```
 
 ---

@@ -1,0 +1,82 @@
+name: Release NetPulse
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag version (e.g. v1.1.0)'
+        required: true
+        default: 'v1.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version tag
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ github.event.inputs.version }}" } else { "${{ github.ref_name }}" }
+          if (-not $tag.StartsWith("v")) { $tag = "v$tag" }
+          $ver = $tag.TrimStart('v')
+          "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+          "APP_VERSION=$ver" >> $env:GITHUB_ENV
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore NetPulse.sln
+
+      - name: Build solution (Release)
+        run: dotnet build NetPulse.sln --configuration Release --no-restore -p:Version=${{ env.APP_VERSION }}
+
+      - name: Run unit tests
+        run: dotnet test tests/NetPulse.Core.Tests/NetPulse.Core.Tests.csproj --configuration Release --no-build --verbosity normal
+
+      - name: Publish single-file executable and SHA-256 checksum
+        shell: pwsh
+        run: |
+          dotnet publish src/NetPulse.App/NetPulse.App.csproj `
+            --configuration Release `
+            --runtime win-x64 `
+            --self-contained true `
+            -p:Version=${{ env.APP_VERSION }} `
+            -p:AssemblyVersion=${{ env.APP_VERSION }}.0 `
+            -p:FileVersion=${{ env.APP_VERSION }}.0 `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -o publish/win-x64
+
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          $exeTarget = "release-assets/NetPulse-win-x64.exe"
+          Copy-Item "publish/win-x64/NetPulse.exe" $exeTarget -Force
+          $hash = (Get-FileHash $exeTarget -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  NetPulse-win-x64.exe" | Out-File -FilePath "release-assets/NetPulse-win-x64.exe.sha256" -Encoding ascii -NoNewline
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $exists = gh release view "${{ env.RELEASE_TAG }}" 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload "${{ env.RELEASE_TAG }}" release-assets/NetPulse-win-x64.exe release-assets/NetPulse-win-x64.exe.sha256 --clobber
+          } else {
+            gh release create "${{ env.RELEASE_TAG }}" `
+              release-assets/NetPulse-win-x64.exe `
+              release-assets/NetPulse-win-x64.exe.sha256 `
+              --title "NetPulse ${{ env.RELEASE_TAG }}" `
+              --generate-notes
+          }

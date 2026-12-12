@@ -18,22 +18,23 @@
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
 
     <!-- Header -->
-    <Grid Grid.Row="0" Margin="0,0,0,14">
+    <Grid Grid.Row="0" Margin="0,0,0,12">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*" />
         <ColumnDefinition Width="Auto" />
       </Grid.ColumnDefinitions>
       <StackPanel>
-        <TextBlock FontSize="26" FontWeight="SemiBold" Text="App Firewall &amp; Access Control" />
+        <TextBlock FontSize="26" FontWeight="SemiBold" Text="Firewall, Timed Blocks &amp; Speed Caps" />
         <TextBlock
           Margin="0,3,0,0"
           FontSize="13"
           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-          Text="Block individual applications outbound or inbound via Windows Defender Firewall"
+          Text="{Binding ViewModel.ThrottleCapabilityText, Mode=OneWay}"
         />
       </StackPanel>
 
@@ -54,14 +55,64 @@
         <ui:Button
           Appearance="Danger"
           Command="{Binding ViewModel.UnblockAllCommand}"
-          Content="Unblock All"
+          Content="Clear All"
           Icon="{ui:SymbolIcon LockOpen24}"
         />
       </StackPanel>
     </Grid>
 
+    <!-- Panic Lockdown & Ask-to-Connect Banner Card -->
+    <Border Grid.Row="1" Margin="0,0,0,12" Padding="14,12" Style="{StaticResource FluentCardStyle}">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <ui:ToggleSwitch
+            Margin="0,0,16,0"
+            Content="Ask-to-Connect (New App Alerts)"
+            IsChecked="{Binding ViewModel.AskToConnectEnabled, Mode=TwoWay}"
+          />
+          <CheckBox
+            Margin="0,0,12,0"
+            VerticalAlignment="Center"
+            Content="Strict: Block until approved"
+            IsChecked="{Binding ViewModel.AskToConnectBlockUntilApproved, Mode=TwoWay}"
+          />
+          <ui:Button
+            Command="{Binding ViewModel.SimulateUnknownAppCommand}"
+            Content="Simulate Unknown App"
+            Icon="{ui:SymbolIcon Sparkle24}"
+            Visibility="{Binding ViewModel.IsDemoMode, Converter={StaticResource BoolToVisibilityConverter}}"
+          />
+        </StackPanel>
+
+        <ui:Button
+          Grid.Column="1"
+          Command="{Binding ViewModel.ToggleLockdownCommand}"
+        >
+          <ui:Button.Style>
+            <Style BasedOn="{StaticResource {x:Type ui:Button}}" TargetType="ui:Button">
+              <Setter Property="Appearance" Value="Secondary" />
+              <Setter Property="Icon" Value="{ui:SymbolIcon ShieldProhibited24}" />
+              <Setter Property="Content" Value="Panic Lockdown: OFF" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding ViewModel.IsLockdownActive}" Value="True">
+                  <Setter Property="Appearance" Value="Danger" />
+                  <Setter Property="Icon" Value="{ui:SymbolIcon LockClosed24}" />
+                  <Setter Property="Content" Value="PANIC LOCKDOWN: ON (Restore)" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </ui:Button.Style>
+        </ui:Button>
+      </Grid>
+    </Border>
+
     <!-- Summary Strip -->
-    <Grid Grid.Row="1" Margin="0,0,0,12">
+    <Grid Grid.Row="2" Margin="0,0,0,12">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*" />
         <ColumnDefinition Width="12" />
@@ -69,37 +120,45 @@
         <ColumnDefinition Width="12" />
         <ColumnDefinition Width="*" />
         <ColumnDefinition Width="12" />
-        <ColumnDefinition Width="1.4*" />
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="12" />
+        <ColumnDefinition Width="1.5*" />
       </Grid.ColumnDefinitions>
 
-      <Border Grid.Column="0" Style="{StaticResource FluentCardStyle}" Padding="14,10">
+      <Border Grid.Column="0" Style="{StaticResource FluentCardStyle}" Padding="12,10">
         <StackPanel>
-          <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Blocked Apps" />
-          <TextBlock Margin="0,4,0,0" FontSize="22" FontWeight="Bold" Foreground="{StaticResource BlockedBrush}" Text="{Binding ViewModel.BlockedCount, Mode=OneWay}" />
+          <TextBlock FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Blocked Apps" />
+          <TextBlock Margin="0,4,0,0" FontSize="20" FontWeight="Bold" Foreground="{StaticResource BlockedBrush}" Text="{Binding ViewModel.BlockedCount, Mode=OneWay}" />
         </StackPanel>
       </Border>
-      <Border Grid.Column="2" Style="{StaticResource FluentCardStyle}" Padding="14,10">
+      <Border Grid.Column="2" Style="{StaticResource FluentCardStyle}" Padding="12,10">
         <StackPanel>
-          <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Outbound Blocks" />
-          <TextBlock Margin="0,4,0,0" FontSize="22" FontWeight="Bold" Text="{Binding ViewModel.OutboundBlockedCount, Mode=OneWay}" />
+          <TextBlock FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Outbound" />
+          <TextBlock Margin="0,4,0,0" FontSize="20" FontWeight="Bold" Text="{Binding ViewModel.OutboundBlockedCount, Mode=OneWay}" />
         </StackPanel>
       </Border>
-      <Border Grid.Column="4" Style="{StaticResource FluentCardStyle}" Padding="14,10">
+      <Border Grid.Column="4" Style="{StaticResource FluentCardStyle}" Padding="12,10">
         <StackPanel>
-          <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Inbound Blocks" />
-          <TextBlock Margin="0,4,0,0" FontSize="22" FontWeight="Bold" Text="{Binding ViewModel.InboundBlockedCount, Mode=OneWay}" />
+          <TextBlock FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Inbound" />
+          <TextBlock Margin="0,4,0,0" FontSize="20" FontWeight="Bold" Text="{Binding ViewModel.InboundBlockedCount, Mode=OneWay}" />
         </StackPanel>
       </Border>
-      <Border Grid.Column="6" Style="{StaticResource FluentCardStyle}" Padding="14,10">
+      <Border Grid.Column="6" Style="{StaticResource FluentCardStyle}" Padding="12,10">
         <StackPanel>
-          <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Firewall Engine" />
-          <TextBlock Margin="0,6,0,0" FontSize="14.5" FontWeight="SemiBold" Text="{Binding ViewModel.FirewallStatusText, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+          <TextBlock FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Throttled" />
+          <TextBlock Margin="0,4,0,0" FontSize="20" FontWeight="Bold" Foreground="{StaticResource WarningAccentBrush}" Text="{Binding ViewModel.ThrottledCount, Mode=OneWay}" />
+        </StackPanel>
+      </Border>
+      <Border Grid.Column="8" Style="{StaticResource FluentCardStyle}" Padding="12,10">
+        <StackPanel>
+          <TextBlock FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Firewall Engine" />
+          <TextBlock Margin="0,6,0,0" FontSize="14" FontWeight="SemiBold" Text="{Binding ViewModel.FirewallStatusText, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
         </StackPanel>
       </Border>
     </Grid>
 
     <!-- Filter Toolbar -->
-    <Border Grid.Row="2" Margin="0,0,0,12" Padding="12" Style="{StaticResource FluentCardStyle}">
+    <Border Grid.Row="3" Margin="0,0,0,12" Padding="12" Style="{StaticResource FluentCardStyle}">
       <Grid>
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*" />
@@ -119,7 +178,7 @@
         <CheckBox
           Grid.Column="2"
           VerticalAlignment="Center"
-          Content="Blocked apps only"
+          Content="Blocked or throttled only"
           IsChecked="{Binding ViewModel.ShowBlockedOnly, Mode=TwoWay}"
         />
 
@@ -133,7 +192,7 @@
     </Border>
 
     <!-- Rules Table -->
-    <Border Grid.Row="3" Padding="0" Style="{StaticResource FluentCardStyle}">
+    <Border Grid.Row="4" Padding="0" Style="{StaticResource FluentCardStyle}">
       <Grid>
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto" />
@@ -149,16 +208,20 @@
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="36" />
               <ColumnDefinition Width="*" />
-              <ColumnDefinition Width="115" />
-              <ColumnDefinition Width="120" />
-              <ColumnDefinition Width="120" />
-              <ColumnDefinition Width="85" />
+              <ColumnDefinition Width="125" />
+              <ColumnDefinition Width="82" />
+              <ColumnDefinition Width="82" />
+              <ColumnDefinition Width="162" />
+              <ColumnDefinition Width="124" />
+              <ColumnDefinition Width="46" />
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="1" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Program &amp; Path" />
             <TextBlock Grid.Column="2" HorizontalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Status" />
-            <TextBlock Grid.Column="3" HorizontalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Block Outbound" />
-            <TextBlock Grid.Column="4" HorizontalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Block Inbound" />
-            <TextBlock Grid.Column="5" HorizontalAlignment="Right" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Clear" />
+            <TextBlock Grid.Column="3" HorizontalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Outbound" />
+            <TextBlock Grid.Column="4" HorizontalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Inbound" />
+            <TextBlock Grid.Column="5" HorizontalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Timed Block" />
+            <TextBlock Grid.Column="6" HorizontalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Outbound Cap" />
+            <TextBlock Grid.Column="7" HorizontalAlignment="Right" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Clear" />
           </Grid>
         </Border>
 
@@ -183,7 +246,7 @@
           <ListView.ItemContainerStyle>
             <Style TargetType="ListViewItem">
               <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-              <Setter Property="Padding" Value="16,10" />
+              <Setter Property="Padding" Value="16,9" />
               <Setter Property="BorderBrush" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
               <Setter Property="BorderThickness" Value="0,0,0,1" />
             </Style>
@@ -195,10 +258,12 @@
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="36" />
                   <ColumnDefinition Width="*" />
-                  <ColumnDefinition Width="115" />
-                  <ColumnDefinition Width="120" />
-                  <ColumnDefinition Width="120" />
-                  <ColumnDefinition Width="85" />
+                  <ColumnDefinition Width="125" />
+                  <ColumnDefinition Width="82" />
+                  <ColumnDefinition Width="82" />
+                  <ColumnDefinition Width="162" />
+                  <ColumnDefinition Width="124" />
+                  <ColumnDefinition Width="46" />
                 </Grid.ColumnDefinitions>
 
                 <Image Width="24" Height="24" HorizontalAlignment="Left" VerticalAlignment="Center" Source="{Binding Icon}" />
@@ -208,7 +273,7 @@
                   <TextBlock FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="{Binding ExePath}" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
 
-                <Border Grid.Column="2" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="10,3" CornerRadius="10">
+                <Border Grid.Column="2" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="8,3" CornerRadius="10">
                   <Border.Style>
                     <Style TargetType="Border">
                       <Setter Property="Background" Value="{StaticResource AllowedSubtleBrush}" />
@@ -251,14 +316,54 @@
                   IsChecked="{Binding BlockInbound, Mode=OneWay}"
                 />
 
+                <StackPanel Grid.Column="5" HorizontalAlignment="Center" VerticalAlignment="Center" Orientation="Horizontal">
+                  <ui:Button
+                    Margin="0,0,4,0"
+                    Padding="7,4"
+                    Command="{Binding DataContext.ViewModel.Block15MinCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                    CommandParameter="{Binding}"
+                    Content="15m"
+                    FontSize="11.5"
+                    ToolTip="Temporarily block for 15 minutes"
+                  />
+                  <ui:Button
+                    Margin="0,0,4,0"
+                    Padding="7,4"
+                    Command="{Binding DataContext.ViewModel.Block1HourCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                    CommandParameter="{Binding}"
+                    Content="1h"
+                    FontSize="11.5"
+                    ToolTip="Temporarily block for 1 hour"
+                  />
+                  <ui:Button
+                    Padding="7,4"
+                    Command="{Binding DataContext.ViewModel.BlockUntilRestartCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                    CommandParameter="{Binding}"
+                    Content="Restart"
+                    FontSize="11.5"
+                    ToolTip="Block until NetPulse restarts"
+                  />
+                </StackPanel>
+
+                <ComboBox
+                  Grid.Column="6"
+                  Width="112"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Center"
+                  DisplayMemberPath="Label"
+                  ItemsSource="{Binding DataContext.ViewModel.ThrottlePresets, RelativeSource={RelativeSource AncestorType=Page}}"
+                  SelectedValue="{Binding SelectedThrottleLimitBps, Mode=TwoWay}"
+                  SelectedValuePath="BytesPerSec"
+                />
+
                 <ui:Button
-                  Grid.Column="5"
+                  Grid.Column="7"
                   HorizontalAlignment="Right"
                   VerticalAlignment="Center"
                   Command="{Binding DataContext.ViewModel.RemoveRuleCommand, RelativeSource={RelativeSource AncestorType=Page}}"
                   CommandParameter="{Binding}"
                   Icon="{ui:SymbolIcon Delete20}"
-                  ToolTip="Remove NetPulse block rule for this app"
+                  ToolTip="Clear firewall &amp; throttle rules for this app"
                 />
               </Grid>
             </DataTemplate>

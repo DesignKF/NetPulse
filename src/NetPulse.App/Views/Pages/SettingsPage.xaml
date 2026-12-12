@@ -20,7 +20,7 @@
         Margin="0,3,0,18"
         FontSize="13"
         Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-        Text="Customize NetPulse appearance, network capture behavior, startup, and long-term history retention"
+        Text="Customize NetPulse appearance, network capture, Ask-to-Connect, automatic updates, and storage"
       />
 
       <!-- Appearance -->
@@ -58,8 +58,8 @@
         />
       </ui:CardControl>
 
-      <!-- Monitoring & System -->
-      <TextBlock Margin="0,0,0,8" FontSize="15" FontWeight="SemiBold" Text="Monitoring &amp; Behavior" />
+      <!-- Monitoring & Protection -->
+      <TextBlock Margin="0,0,0,8" FontSize="15" FontWeight="SemiBold" Text="Monitoring &amp; Protection" />
 
       <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon NetworkCheck24}">
         <ui:CardControl.Header>
@@ -79,6 +79,26 @@
           </StackPanel>
         </ui:CardControl.Header>
         <ui:ToggleSwitch IsChecked="{Binding ViewModel.ResolveHostnames, Mode=TwoWay}" />
+      </ui:CardControl>
+
+      <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon QuestionCircle24}">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock FontSize="14" FontWeight="Medium" Text="Ask-to-Connect (New App Detection)" />
+            <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Alert and prompt for Allow/Block whenever an unseen executable accesses the network" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch IsChecked="{Binding ViewModel.AskToConnectEnabled, Mode=TwoWay}" />
+      </ui:CardControl>
+
+      <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon ShieldLock24}">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock FontSize="14" FontWeight="Medium" Text="Block New Apps Until Approved (Strict)" />
+            <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Automatically block newly detected applications until you explicitly click Allow" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch IsChecked="{Binding ViewModel.AskToConnectBlockUntilApproved, Mode=TwoWay}" />
       </ui:CardControl>
 
       <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon Desktop20}">
@@ -105,11 +125,81 @@
         <ui:CardControl.Header>
           <StackPanel>
             <TextBlock FontSize="14" FontWeight="Medium" Text="Demo Mode (Simulated Traffic)" />
-            <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Preview live graphs, app sorting, and firewall blocking with simulated Windows apps" />
+            <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Preview live graphs, quotas, throttling, and firewall blocking with simulated Windows apps" />
           </StackPanel>
         </ui:CardControl.Header>
         <ui:ToggleSwitch IsChecked="{Binding ViewModel.DemoMode, Mode=TwoWay}" />
       </ui:CardControl>
+
+      <!-- Software Updates -->
+      <TextBlock Margin="0,0,0,8" FontSize="15" FontWeight="SemiBold" Text="Software Updates" />
+
+      <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon ArrowSync24}">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock FontSize="14" FontWeight="Medium" Text="Check for Updates Automatically" />
+            <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Check GitHub Releases on startup and notify when a newer NetPulse version is published" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch IsChecked="{Binding ViewModel.AutoCheckUpdates, Mode=TwoWay}" />
+      </ui:CardControl>
+
+      <Border Margin="0,0,0,20" Style="{StaticResource FluentCardStyle}">
+        <StackPanel>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel>
+              <StackPanel Orientation="Horizontal">
+                <ui:SymbolIcon Margin="0,0,8,0" FontSize="18" Foreground="{StaticResource DownloadBrush}" Symbol="CloudArrowDown24" />
+                <TextBlock FontSize="14.5" FontWeight="SemiBold" Text="NetPulse Self-Updater" />
+              </StackPanel>
+              <TextBlock Margin="0,4,0,0" FontSize="12.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}">
+                <Run Text="Installed: " />
+                <Run FontWeight="SemiBold" Text="{Binding ViewModel.UpdateCoordinator.CurrentVersion, Mode=OneWay}" />
+                <Run Text="  •  " />
+                <Run Text="{Binding ViewModel.UpdateCoordinator.StatusText, Mode=OneWay}" />
+              </TextBlock>
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal">
+              <ui:Button
+                Margin="0,0,8,0"
+                Command="{Binding ViewModel.CheckForUpdatesCommand}"
+                Content="Check for Updates"
+                Icon="{ui:SymbolIcon ArrowSync24}"
+              />
+              <ui:Button
+                Appearance="Primary"
+                Command="{Binding ViewModel.InstallUpdateCommand}"
+                Content="Download &amp; Restart"
+                Icon="{ui:SymbolIcon CloudArrowDown24}"
+                Visibility="{Binding ViewModel.UpdateCoordinator.IsUpdateAvailable, Converter={StaticResource BoolToVisibilityConverter}}"
+              />
+            </StackPanel>
+          </Grid>
+
+          <ProgressBar
+            Height="5"
+            Margin="0,12,0,0"
+            Maximum="100"
+            Visibility="{Binding ViewModel.UpdateCoordinator.IsDownloading, Converter={StaticResource BoolToVisibilityConverter}}"
+            Value="{Binding ViewModel.UpdateCoordinator.DownloadProgressPercent, Mode=OneWay}"
+          />
+
+          <TextBlock
+            Margin="0,10,0,0"
+            FontSize="12"
+            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+            Text="{Binding ViewModel.UpdateCoordinator.ReleaseNotes, Mode=OneWay}"
+            TextWrapping="Wrap"
+            Visibility="{Binding ViewModel.UpdateCoordinator.IsUpdateAvailable, Converter={StaticResource BoolToVisibilityConverter}}"
+          />
+        </StackPanel>
+      </Border>
 
       <!-- Storage & Data -->
       <TextBlock Margin="0,0,0,8" FontSize="15" FontWeight="SemiBold" Text="Data &amp; Long-Term Storage" />

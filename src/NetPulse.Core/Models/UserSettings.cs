@@ -23,4 +23,10 @@ public sealed class UserSettings
     public bool ResolveHostnames { get; set; } = true;
     public bool DemoMode { get; set; }
     public int RetentionDays { get; set; } = 365;
+    public bool AskToConnectEnabled { get; set; }
+    public bool AskToConnectBlockUntilApproved { get; set; }
+    public bool AutoCheckUpdates { get; set; } = true;
+    public bool AutoDownloadUpdates { get; set; }
+    public string UpdateRepoOwner { get; set; } = "DesignKF";
+    public string UpdateRepoName { get; set; } = "NetPulse";
 }

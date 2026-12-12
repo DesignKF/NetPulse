@@ -18,4 +18,8 @@ public interface IFirewallController
     Task RemoveAppRuleAsync(string exePath, CancellationToken ct = default);
 
     Task UnblockAllAsync(CancellationToken ct = default);
+
+    Task<bool> IsLockdownActiveAsync(CancellationToken ct = default);
+
+    Task SetLockdownModeAsync(bool enable, CancellationToken ct = default);
 }

@@ -11,6 +11,9 @@ namespace NetPulse.Windows.Firewall;
 public sealed class WindowsFirewallController : IFirewallController
 {
     private const string RuleGrouping = "NetPulse Firewall";
+    private const string LockdownGrouping = "NetPulse Lockdown";
+    private const string LockdownOutboundRuleName = "NetPulse Lockdown - Block All Outbound";
+    private const string LockdownInboundRuleName = "NetPulse Lockdown - Block All Inbound";
     private const int NetFwActionBlock = 0;
     private const int NetFwRuleDirIn = 1;
     private const int NetFwRuleDirOut = 2;
@@ -164,6 +167,90 @@ public sealed class WindowsFirewallController : IFirewallController
                     "Administrator privileges are required to remove Windows Firewall rules.", ex);
             }
         }, ct);
+    }
+
+    public Task<bool> IsLockdownActiveAsync(CancellationToken ct = default)
+    {
+        return Task.Run(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            dynamic? policy = CreateFwPolicy();
+            if (policy is null)
+            {
+                return false;
+            }
+
+            try
+            {
+                foreach (dynamic fwRule in (IEnumerable)policy.Rules)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    string? name = fwRule.Name as string;
+                    if (string.Equals(name, LockdownOutboundRuleName, StringComparison.Ordinal) ||
+                        string.Equals(name, LockdownInboundRuleName, StringComparison.Ordinal))
+                    {
+                        if ((bool)fwRule.Enabled && (int)fwRule.Action == NetFwActionBlock)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                return false;
+            }
+
+            return false;
+        }, ct);
+    }
+
+    public Task SetLockdownModeAsync(bool enable, CancellationToken ct = default)
+    {
+        return Task.Run(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            EnsureAvailable();
+
+            dynamic policy = CreateFwPolicy()
+                ?? throw new InvalidOperationException("Windows Firewall COM policy (HNetCfg.FwPolicy2) is unavailable.");
+
+            try
+            {
+                TryRemoveRule(policy, LockdownOutboundRuleName);
+                TryRemoveRule(policy, LockdownInboundRuleName);
+
+                if (!enable)
+                {
+                    return;
+                }
+
+                AddGlobalBlockRule(policy, LockdownOutboundRuleName, NetFwRuleDirOut);
+                AddGlobalBlockRule(policy, LockdownInboundRuleName, NetFwRuleDirIn);
+            }
+            catch (COMException ex) when (ex.ErrorCode == ErrorAccessDeniedHResult)
+            {
+                throw new UnauthorizedAccessException(
+                    "Administrator privileges are required to toggle Panic Lockdown.", ex);
+            }
+        }, ct);
+    }
+
+    private static void AddGlobalBlockRule(dynamic policy, string ruleName, int direction)
+    {
+        dynamic rule = CreateFwRule()
+            ?? throw new InvalidOperationException("Windows Firewall COM rule (HNetCfg.FWRule) is unavailable.");
+
+        rule.Name = ruleName;
+        rule.Description = $"Managed by NetPulse Panic Lockdown to block all {(direction == NetFwRuleDirOut ? "outbound" : "inbound")} traffic.";
+        rule.Action = NetFwActionBlock;
+        rule.Direction = direction;
+        rule.Protocol = NetFwIpProtocolAny;
+        rule.Profiles = NetFwProfile2All;
+        rule.Grouping = LockdownGrouping;
+        rule.Enabled = true;
+
+        policy.Rules.Add(rule);
     }
 
     private void EnsureAvailable()

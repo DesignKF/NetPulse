@@ -32,14 +32,54 @@ public sealed class AppRowViewModel
     public bool IsBlockedOutbound { get; init; }
     public bool IsBlockedInbound { get; init; }
     public bool IsBlocked => IsBlockedOutbound || IsBlockedInbound;
+    public DateTime? BlockExpiresAtUtc { get; init; }
+    public bool BlockUntilRestart { get; init; }
+    public long ThrottleLimitBytesPerSec { get; init; }
 
-    public string StatusText => (IsBlockedOutbound, IsBlockedInbound) switch
+    public bool IsThrottled => ThrottleLimitBytesPerSec > 0;
+    public string ThrottleBadgeText => IsThrottled ? $"Cap {ByteFormatter.FormatSpeed(ThrottleLimitBytesPerSec)}" : string.Empty;
+
+    public string StatusText
     {
-        (true, true) => "Blocked (All)",
-        (true, false) => "Outbound Blocked",
-        (false, true) => "Inbound Blocked",
-        _ => "Allowed"
-    };
+        get
+        {
+            if (IsBlocked)
+            {
+                if (BlockUntilRestart)
+                {
+                    return "Blocked (Restart)";
+                }
+
+                if (BlockExpiresAtUtc is { } exp)
+                {
+                    var rem = exp - DateTime.UtcNow;
+                    if (rem.TotalMinutes >= 1)
+                    {
+                        return $"Blocked ({Math.Ceiling(rem.TotalMinutes):0}m)";
+                    }
+                    if (rem.TotalSeconds > 0)
+                    {
+                        return $"Blocked ({Math.Ceiling(rem.TotalSeconds):0}s)";
+                    }
+                }
+
+                return (IsBlockedOutbound, IsBlockedInbound) switch
+                {
+                    (true, true) => "Blocked (All)",
+                    (true, false) => "Outbound Blocked",
+                    (false, true) => "Inbound Blocked",
+                    _ => "Blocked"
+                };
+            }
+
+            if (IsThrottled)
+            {
+                return $"Cap {ByteFormatter.FormatSpeed(ThrottleLimitBytesPerSec)}";
+            }
+
+            return "Allowed";
+        }
+    }
 
     public string BlockButtonTooltip => IsBlocked ? "Unblock application" : "Block application network access";
 
@@ -71,7 +111,10 @@ public sealed class AppRowViewModel
             ShareText = $"{summary.UsageSharePercent:0.0}%",
             SparklineSamples = summary.SparklineSamples,
             IsBlockedOutbound = summary.IsBlockedOutbound,
-            IsBlockedInbound = summary.IsBlockedInbound
+            IsBlockedInbound = summary.IsBlockedInbound,
+            BlockExpiresAtUtc = summary.BlockExpiresAtUtc,
+            BlockUntilRestart = summary.BlockUntilRestart,
+            ThrottleLimitBytesPerSec = summary.ThrottleLimitBytesPerSec
         };
     }
 }

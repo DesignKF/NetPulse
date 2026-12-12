@@ -9,7 +9,7 @@
   xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
   Title="{Binding ViewModel.ApplicationTitle, Mode=OneWay}"
   Width="1280"
-  Height="800"
+  Height="820"
   MinWidth="960"
   MinHeight="640"
   d:DataContext="{d:DesignInstance local:MainWindow, IsDesignTimeCreatable=False}"
@@ -26,10 +26,13 @@
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
 
-    <!-- Windows 11 Title Bar with Live Speed Telemetry -->
+    <!-- Windows 11 Title Bar with Live Speed Telemetry & Panic Lockdown Switch -->
     <ui:TitleBar
       Title="NetPulse"
       Grid.Row="0"
@@ -41,6 +44,28 @@
           VerticalAlignment="Center"
           Orientation="Horizontal"
         >
+          <ui:Button
+            Margin="0,0,8,0"
+            Padding="10,4"
+            Command="{Binding ViewModel.ToggleLockdownCommand}"
+            Content="{Binding ViewModel.LockdownButtonText, Mode=OneWay}"
+            FontSize="12"
+            ToolTip="Panic Lockdown: Block all inbound and outbound network traffic immediately"
+          >
+            <ui:Button.Style>
+              <Style BasedOn="{StaticResource {x:Type ui:Button}}" TargetType="ui:Button">
+                <Setter Property="Appearance" Value="Secondary" />
+                <Setter Property="Icon" Value="{ui:SymbolIcon ShieldProhibited20}" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding ViewModel.IsLockdownActive}" Value="True">
+                    <Setter Property="Appearance" Value="Danger" />
+                    <Setter Property="Icon" Value="{ui:SymbolIcon LockClosed20}" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </ui:Button.Style>
+          </ui:Button>
+
           <Border
             Margin="0,0,8,0"
             Padding="10,4"
@@ -107,14 +132,102 @@
       </ui:TitleBar.TrailingContent>
     </ui:TitleBar>
 
+    <!-- Panic Lockdown Active Alert -->
+    <ui:InfoBar
+      Title="PANIC LOCKDOWN ACTIVE — All Network Traffic Is Blocked"
+      Grid.Row="1"
+      Margin="16,4,16,4"
+      IsClosable="False"
+      IsOpen="{Binding ViewModel.IsLockdownActive, Mode=OneWay}"
+      Message="NetPulse is blocking all outbound and inbound network access across your system."
+      Severity="Error"
+    >
+      <ui:Button
+        Margin="0,6,0,2"
+        Appearance="Primary"
+        Command="{Binding ViewModel.DisableLockdownCommand}"
+        Content="Disable Lockdown &amp; Restore Internet"
+        Icon="{ui:SymbolIcon LockOpen24}"
+      />
+    </ui:InfoBar>
+
+    <!-- Automatic Update Available Banner -->
+    <ui:InfoBar
+      Title="{Binding ViewModel.UpdateCoordinator.BannerTitle, Mode=OneWay}"
+      Grid.Row="2"
+      Margin="16,4,16,4"
+      IsClosable="True"
+      IsOpen="{Binding ViewModel.UpdateCoordinator.ShowUpdateBanner, Mode=TwoWay}"
+      Message="{Binding ViewModel.UpdateCoordinator.BannerMessage, Mode=OneWay}"
+      Severity="Informational"
+    >
+      <StackPanel Margin="0,6,0,2">
+        <ProgressBar
+          Height="4"
+          Margin="0,0,0,8"
+          Maximum="100"
+          Visibility="{Binding ViewModel.UpdateCoordinator.IsDownloading, Converter={StaticResource BoolToVisibilityConverter}}"
+          Value="{Binding ViewModel.UpdateCoordinator.DownloadProgressPercent, Mode=OneWay}"
+        />
+        <StackPanel Orientation="Horizontal">
+          <ui:Button
+            Margin="0,0,8,0"
+            Appearance="Primary"
+            Command="{Binding ViewModel.InstallUpdateCommand}"
+            Content="Update &amp; Restart Now"
+            Icon="{ui:SymbolIcon CloudArrowDown24}"
+          />
+          <ui:Button
+            Appearance="Secondary"
+            Command="{Binding ViewModel.DismissUpdateBannerCommand}"
+            Content="Later"
+          />
+        </StackPanel>
+      </StackPanel>
+    </ui:InfoBar>
+
+    <!-- Ask-to-Connect New App Prompt Banner -->
+    <ui:InfoBar
+      Title="{Binding ViewModel.PendingPromptTitle, Mode=OneWay}"
+      Grid.Row="3"
+      Margin="16,4,16,4"
+      IsClosable="False"
+      IsOpen="{Binding ViewModel.HasPendingPrompt, Mode=OneWay}"
+      Message="{Binding ViewModel.PendingPromptMessage, Mode=OneWay}"
+      Severity="Warning"
+    >
+      <StackPanel Margin="0,6,0,2" Orientation="Horizontal">
+        <ui:Button
+          Margin="0,0,8,0"
+          Appearance="Primary"
+          Command="{Binding ViewModel.AllowPendingPromptCommand}"
+          Content="Allow App"
+          Icon="{ui:SymbolIcon CheckmarkCircle24}"
+        />
+        <ui:Button
+          Margin="0,0,8,0"
+          Appearance="Danger"
+          Command="{Binding ViewModel.BlockPendingPromptCommand}"
+          Content="Block Permanently"
+          Icon="{ui:SymbolIcon ShieldLock24}"
+        />
+        <ui:Button
+          Appearance="Secondary"
+          Command="{Binding ViewModel.TempBlockPendingPromptCommand}"
+          Content="Block 1 Hour"
+          Icon="{ui:SymbolIcon Timer24}"
+        />
+      </StackPanel>
+    </ui:InfoBar>
+
     <!-- Non-Elevated UAC / Demo Mode Prompt -->
     <ui:InfoBar
-      Title="Standard Mode Active (Administrator Privileges Needed for Per-App ETW &amp; Firewall Blocking)"
-      Grid.Row="1"
-      Margin="16,4,16,8"
+      Title="Standard Mode Active (Administrator Privileges Needed for Per-App ETW, Firewall, &amp; QoS)"
+      Grid.Row="4"
+      Margin="16,4,16,6"
       IsClosable="True"
       IsOpen="{Binding ViewModel.ShowElevationBanner, Mode=TwoWay}"
-      Message="Live socket inspection and long-term history are active. Restart as Administrator for exact kernel per-app byte tracking and Windows Defender Firewall blocking, or try Demo Mode."
+      Message="Live socket inspection and long-term history are active. Restart as Administrator for exact kernel per-app byte tracking, firewall blocking, and QoS throttling, or try Demo Mode."
       Severity="Warning"
     >
       <StackPanel Margin="0,6,0,2" Orientation="Horizontal">
@@ -137,7 +250,7 @@
     <!-- Main NavigationView Shell -->
     <ui:NavigationView
       x:Name="RootNavigation"
-      Grid.Row="2"
+      Grid.Row="5"
       FooterMenuItemsSource="{Binding ViewModel.NavigationFooter, Mode=OneWay}"
       HeaderVisibility="Collapsed"
       IsBackButtonVisible="Collapsed"
@@ -149,14 +262,14 @@
     <!-- Global Snackbar & Modal Dialog Hosts -->
     <ui:SnackbarPresenter
       x:Name="SnackbarPresenter"
-      Grid.Row="2"
+      Grid.Row="5"
       Panel.ZIndex="10"
     />
 
     <ui:ContentDialogHost
       x:Name="RootContentDialog"
       Grid.Row="0"
-      Grid.RowSpan="3"
+      Grid.RowSpan="6"
       Panel.ZIndex="20"
     />
 

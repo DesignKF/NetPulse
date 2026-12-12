@@ -2,8 +2,10 @@ using System.Collections.ObjectModel;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using NetPulse.App.Services;
 using NetPulse.App.Views.Pages;
 using NetPulse.Core.Interfaces;
+using NetPulse.Core.Models;
 using NetPulse.Core.Services;
 using NetPulse.Windows.System;
 using Wpf.Ui;
@@ -17,6 +19,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly ISettingsService _settingsService;
     private readonly INavigationService _navigationService;
     private readonly ISnackbarService _snackbarService;
+
+    public AppUpdateCoordinator UpdateCoordinator { get; }
 
     [ObservableProperty]
     private string _applicationTitle = "NetPulse";
@@ -40,6 +44,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private bool _isDemoMode;
 
     [ObservableProperty]
+    private bool _isLockdownActive;
+
+    [ObservableProperty]
+    private string _lockdownButtonText = "Lockdown";
+
+    [ObservableProperty]
+    private bool _hasPendingPrompt;
+
+    [ObservableProperty]
+    private string _pendingPromptTitle = string.Empty;
+
+    [ObservableProperty]
+    private string _pendingPromptMessage = string.Empty;
+
+    private PendingConnectPrompt? _activePrompt;
+
+    [ObservableProperty]
     private ObservableCollection<object> _navigationItems = [];
 
     [ObservableProperty]
@@ -52,18 +73,33 @@ public sealed partial class MainWindowViewModel : ObservableObject
         TrafficTrackerEngine trackerEngine,
         ISettingsService settingsService,
         INavigationService navigationService,
-        ISnackbarService snackbarService)
+        ISnackbarService snackbarService,
+        AppUpdateCoordinator updateCoordinator)
     {
         _trackerEngine = trackerEngine;
         _settingsService = settingsService;
         _navigationService = navigationService;
         _snackbarService = snackbarService;
+        UpdateCoordinator = updateCoordinator;
 
         InitializeNavigation();
         UpdateBannerVisibility();
 
         _trackerEngine.TickUpdated += OnEngineTickUpdated;
+        _trackerEngine.AlertRaised += OnEngineAlertRaised;
+        _trackerEngine.PendingPromptAdded += OnPendingPromptAdded;
+        UpdateCoordinator.RequestAppExit += () => RequestExit?.Invoke();
+
         RefreshStatus();
+
+        if (_settingsService.Load().AutoCheckUpdates)
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(2500);
+                await UpdateCoordinator.CheckForUpdatesAsync(silent: true);
+            });
+        }
     }
 
     private void InitializeNavigation()
@@ -96,6 +132,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
             },
             new NavigationViewItem
             {
+                Content = "Quotas & Alerts",
+                Icon = new SymbolIcon { Symbol = SymbolRegular.Alert24 },
+                TargetPageType = typeof(AlertsPage)
+            },
+            new NavigationViewItem
+            {
                 Content = "History",
                 Icon = new SymbolIcon { Symbol = SymbolRegular.History24 },
                 TargetPageType = typeof(HistoryPage)
@@ -120,10 +162,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 RequestRestore?.Invoke();
                 _navigationService.Navigate(typeof(DashboardPage));
             }),
-            CreateTrayItem("Firewall Rules", (_, _) =>
+            CreateTrayItem("Firewall & Lockdown", (_, _) =>
             {
                 RequestRestore?.Invoke();
                 _navigationService.Navigate(typeof(FirewallPage));
+            }),
+            CreateTrayItem("Quotas & Alerts", (_, _) =>
+            {
+                RequestRestore?.Invoke();
+                _navigationService.Navigate(typeof(AlertsPage));
+            }),
+            CreateTrayItem("Toggle Panic Lockdown", (_, _) => _ = ToggleLockdownAsync()),
+            CreateTrayItem("Check for Updates", (_, _) =>
+            {
+                RequestRestore?.Invoke();
+                _ = UpdateCoordinator.CheckForUpdatesAsync(silent: false);
             }),
             CreateTrayItem("Exit NetPulse", (_, _) => RequestExit?.Invoke())
         ];
@@ -162,7 +215,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         _snackbarService.Show(
             "Demo Mode Active",
-            "Showing simulated Windows apps, live traffic curves, and firewall blocking.",
+            "Showing simulated Windows apps, live traffic curves, quotas, throttling, and firewall blocking.",
             ControlAppearance.Info,
             new SymbolIcon(SymbolRegular.Sparkle24),
             TimeSpan.FromSeconds(4));
@@ -172,6 +225,107 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void DismissElevationBanner()
     {
         ShowElevationBanner = false;
+    }
+
+    [RelayCommand]
+    private async Task ToggleLockdownAsync()
+    {
+        try
+        {
+            bool target = !_trackerEngine.IsLockdownActive;
+            await _trackerEngine.SetLockdownModeAsync(target);
+            RefreshStatus();
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            _snackbarService.Show(
+                "Administrator Required",
+                ex.Message,
+                ControlAppearance.Caution,
+                new SymbolIcon(SymbolRegular.Warning24),
+                TimeSpan.FromSeconds(4));
+        }
+        catch (Exception ex)
+        {
+            _snackbarService.Show(
+                "Lockdown Failed",
+                ex.Message,
+                ControlAppearance.Danger,
+                new SymbolIcon(SymbolRegular.DismissCircle24),
+                TimeSpan.FromSeconds(4));
+        }
+    }
+
+    [RelayCommand]
+    private async Task DisableLockdownAsync()
+    {
+        if (_trackerEngine.IsLockdownActive)
+        {
+            await ToggleLockdownAsync();
+        }
+    }
+
+    [RelayCommand]
+    private async Task InstallUpdateAsync()
+    {
+        await UpdateCoordinator.DownloadAndApplyUpdateAsync();
+    }
+
+    [RelayCommand]
+    private void DismissUpdateBanner()
+    {
+        UpdateCoordinator.DismissBanner();
+    }
+
+    [RelayCommand]
+    private async Task AllowPendingPromptAsync()
+    {
+        if (_activePrompt is null) return;
+        try
+        {
+            await _trackerEngine.ResolvePendingPromptAsync(_activePrompt.ExePath, TrustDecision.Allowed);
+            RefreshPendingPrompt();
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            _snackbarService.Show("Administrator Required", ex.Message, ControlAppearance.Caution,
+                new SymbolIcon(SymbolRegular.Warning24), TimeSpan.FromSeconds(4));
+        }
+    }
+
+    [RelayCommand]
+    private async Task BlockPendingPromptAsync()
+    {
+        if (_activePrompt is null) return;
+        try
+        {
+            await _trackerEngine.ResolvePendingPromptAsync(_activePrompt.ExePath, TrustDecision.Blocked);
+            RefreshPendingPrompt();
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            _snackbarService.Show("Administrator Required", ex.Message, ControlAppearance.Caution,
+                new SymbolIcon(SymbolRegular.Warning24), TimeSpan.FromSeconds(4));
+        }
+    }
+
+    [RelayCommand]
+    private async Task TempBlockPendingPromptAsync()
+    {
+        if (_activePrompt is null) return;
+        try
+        {
+            await _trackerEngine.ResolvePendingPromptAsync(
+                _activePrompt.ExePath,
+                TrustDecision.Blocked,
+                TimeSpan.FromHours(1));
+            RefreshPendingPrompt();
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            _snackbarService.Show("Administrator Required", ex.Message, ControlAppearance.Caution,
+                new SymbolIcon(SymbolRegular.Warning24), TimeSpan.FromSeconds(4));
+        }
     }
 
     public void UpdateBannerVisibility()
@@ -185,6 +339,47 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Application.Current?.Dispatcher.BeginInvoke(RefreshStatus);
     }
 
+    private void OnEngineAlertRaised(object? sender, AlertEvent alert)
+    {
+        Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            var appearance = alert.Severity switch
+            {
+                AlertSeverity.Critical => ControlAppearance.Danger,
+                AlertSeverity.Warning => ControlAppearance.Caution,
+                _ => ControlAppearance.Info
+            };
+
+            var icon = alert.Severity switch
+            {
+                AlertSeverity.Critical => SymbolRegular.ShieldError24,
+                AlertSeverity.Warning => SymbolRegular.AlertUrgent24,
+                _ => SymbolRegular.Info24
+            };
+
+            _snackbarService.Show(alert.Title, alert.Message, appearance, new SymbolIcon(icon), TimeSpan.FromSeconds(4));
+        });
+    }
+
+    private void OnPendingPromptAdded(object? sender, PendingConnectPrompt prompt)
+    {
+        Application.Current?.Dispatcher.BeginInvoke(RefreshPendingPrompt);
+    }
+
+    private void RefreshPendingPrompt()
+    {
+        var prompts = _trackerEngine.GetPendingPrompts();
+        _activePrompt = prompts.FirstOrDefault();
+        HasPendingPrompt = _activePrompt is not null;
+
+        if (_activePrompt is not null)
+        {
+            var more = prompts.Count > 1 ? $" (+{prompts.Count - 1} more in Quotas & Alerts)" : string.Empty;
+            PendingPromptTitle = $"Ask-to-Connect: {_activePrompt.DisplayName}{more}";
+            PendingPromptMessage = $"{_activePrompt.ExePath} • {_activePrompt.RemoteInfo}";
+        }
+    }
+
     private void RefreshStatus()
     {
         var stats = _trackerEngine.GetOverallStatistics();
@@ -194,7 +389,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         LiveUploadText = ByteFormatter.FormatSpeed(stats.LiveUploadBps, unit);
         MonitoringModeText = stats.MonitoringMode;
         IsDemoMode = _trackerEngine.IsDemoMode;
-        TrayTooltip = $"NetPulse ({stats.MonitoringMode})\n↓ {LiveDownloadText}  ↑ {LiveUploadText}";
+        IsLockdownActive = stats.IsLockdownActive;
+        LockdownButtonText = IsLockdownActive ? "Lockdown ON" : "Lockdown";
+        TrayTooltip = $"NetPulse ({stats.MonitoringMode})\n↓ {LiveDownloadText}  ↑ {LiveUploadText}" +
+                      (IsLockdownActive ? "\n[PANIC LOCKDOWN ACTIVE]" : string.Empty);
+
+        RefreshPendingPrompt();
     }
 
     private static System.Windows.Controls.MenuItem CreateTrayItem(string header, RoutedEventHandler onClick)

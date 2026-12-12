@@ -22,6 +22,11 @@ public sealed class OverallStatistics
     public int ActiveAppsCount { get; init; }
     public int BlockedAppsCount { get; init; }
     public int ActiveConnectionsCount { get; init; }
+    public bool IsLockdownActive { get; init; }
+    public int ThrottledAppsCount { get; init; }
+    public int UnreadAlertsCount { get; init; }
+    public int PendingApprovalsCount { get; init; }
+    public int ActiveQuotasCount { get; init; }
 
     public string MonitoringMode { get; init; } = "Live ETW";
     public bool IsElevated { get; init; }

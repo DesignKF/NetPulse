@@ -26,6 +26,8 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
 
     private bool _suppressSave;
 
+    public AppUpdateCoordinator UpdateCoordinator { get; }
+
     [ObservableProperty]
     private AppThemePreference _selectedTheme = AppThemePreference.Dark;
 
@@ -45,6 +47,15 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     private bool _resolveHostnames = true;
 
     [ObservableProperty]
+    private bool _askToConnectEnabled;
+
+    [ObservableProperty]
+    private bool _askToConnectBlockUntilApproved;
+
+    [ObservableProperty]
+    private bool _autoCheckUpdates = true;
+
+    [ObservableProperty]
     private bool _demoMode;
 
     [ObservableProperty]
@@ -57,7 +68,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     private string _databaseSizeText = "0 B";
 
     [ObservableProperty]
-    private string _appVersionText = "NetPulse 1.0.0";
+    private string _appVersionText = "NetPulse v1.1.0";
 
     public IReadOnlyList<ThemeOption> ThemeOptions { get; } =
     [
@@ -87,6 +98,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
         IStartupManager startupManager,
         ThemeManagerService themeManager,
         MainWindowViewModel mainWindowViewModel,
+        AppUpdateCoordinator updateCoordinator,
         IContentDialogService dialogService,
         ISnackbarService snackbarService)
     {
@@ -96,13 +108,14 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
         _startupManager = startupManager;
         _themeManager = themeManager;
         _mainWindowViewModel = mainWindowViewModel;
+        UpdateCoordinator = updateCoordinator;
         _dialogService = dialogService;
         _snackbarService = snackbarService;
 
         var version = Assembly.GetExecutingAssembly().GetName().Version;
         AppVersionText = version is not null
             ? $"NetPulse v{version.Major}.{version.Minor}.{version.Build} (.NET 8 • Windows 11 Fluent)"
-            : "NetPulse v1.0.0";
+            : "NetPulse v1.1.0";
 
         LoadFromSettings();
     }
@@ -147,6 +160,26 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
         SaveCurrentSettings();
     }
 
+    partial void OnAskToConnectEnabledChanged(bool value)
+    {
+        if (_suppressSave) return;
+        SaveCurrentSettings();
+        _ = _trackerEngine.SetAskToConnectAsync(value, AskToConnectBlockUntilApproved);
+    }
+
+    partial void OnAskToConnectBlockUntilApprovedChanged(bool value)
+    {
+        if (_suppressSave) return;
+        SaveCurrentSettings();
+        _ = _trackerEngine.SetAskToConnectAsync(AskToConnectEnabled, value);
+    }
+
+    partial void OnAutoCheckUpdatesChanged(bool value)
+    {
+        if (_suppressSave) return;
+        SaveCurrentSettings();
+    }
+
     partial void OnDemoModeChanged(bool value)
     {
         if (_suppressSave) return;
@@ -183,6 +216,18 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
                 new SymbolIcon(SymbolRegular.DismissCircle24),
                 TimeSpan.FromSeconds(4));
         }
+    }
+
+    [RelayCommand]
+    private async Task CheckForUpdatesAsync()
+    {
+        await UpdateCoordinator.CheckForUpdatesAsync(silent: false);
+    }
+
+    [RelayCommand]
+    private async Task InstallUpdateAsync()
+    {
+        await UpdateCoordinator.DownloadAndApplyUpdateAsync();
     }
 
     [RelayCommand]
@@ -257,6 +302,9 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
             MinimizeToTray = s.MinimizeToTray;
             ExcludeLoopbackTraffic = s.ExcludeLoopbackTraffic;
             ResolveHostnames = s.ResolveHostnames;
+            AskToConnectEnabled = s.AskToConnectEnabled;
+            AskToConnectBlockUntilApproved = s.AskToConnectBlockUntilApproved;
+            AutoCheckUpdates = s.AutoCheckUpdates;
             DemoMode = _trackerEngine.IsDemoMode;
             RetentionDays = s.RetentionDays;
             StartWithWindows = _startupManager.IsEnabled();
@@ -271,17 +319,19 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
 
     private void SaveCurrentSettings()
     {
-        _settingsService.Save(new UserSettings
-        {
-            Theme = SelectedTheme,
-            SpeedUnit = SelectedSpeedUnit,
-            StartWithWindows = StartWithWindows,
-            MinimizeToTray = MinimizeToTray,
-            ExcludeLoopbackTraffic = ExcludeLoopbackTraffic,
-            ResolveHostnames = ResolveHostnames,
-            DemoMode = DemoMode,
-            RetentionDays = RetentionDays
-        });
+        var current = _settingsService.Load();
+        current.Theme = SelectedTheme;
+        current.SpeedUnit = SelectedSpeedUnit;
+        current.StartWithWindows = StartWithWindows;
+        current.MinimizeToTray = MinimizeToTray;
+        current.ExcludeLoopbackTraffic = ExcludeLoopbackTraffic;
+        current.ResolveHostnames = ResolveHostnames;
+        current.AskToConnectEnabled = AskToConnectEnabled;
+        current.AskToConnectBlockUntilApproved = AskToConnectBlockUntilApproved;
+        current.AutoCheckUpdates = AutoCheckUpdates;
+        current.DemoMode = DemoMode;
+        current.RetentionDays = RetentionDays;
+        _settingsService.Save(current);
     }
 
     public sealed record ThemeOption(AppThemePreference Value, string Label);

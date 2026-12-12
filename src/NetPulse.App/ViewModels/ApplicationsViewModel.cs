@@ -199,6 +199,51 @@ public sealed partial class ApplicationsViewModel : ObservableObject, INavigatio
     }
 
     [RelayCommand]
+    private async Task TempBlockOneHourAsync(AppRowViewModel? row)
+    {
+        if (row is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _trackerEngine.SetAppBlockAsync(
+                row.ExePath,
+                row.DisplayName,
+                blockOutbound: true,
+                blockInbound: true,
+                duration: TimeSpan.FromHours(1));
+            await RefreshAsync();
+
+            _snackbarService.Show(
+                "Temporary Block Active",
+                $"{row.DisplayName} is blocked for 1 hour.",
+                ControlAppearance.Caution,
+                new SymbolIcon(SymbolRegular.Timer24),
+                TimeSpan.FromSeconds(3));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            _snackbarService.Show(
+                "Administrator Required",
+                ex.Message,
+                ControlAppearance.Caution,
+                new SymbolIcon(SymbolRegular.Warning24),
+                TimeSpan.FromSeconds(4));
+        }
+        catch (Exception ex)
+        {
+            _snackbarService.Show(
+                "Unable to Modify Firewall",
+                ex.Message,
+                ControlAppearance.Danger,
+                new SymbolIcon(SymbolRegular.DismissCircle24),
+                TimeSpan.FromSeconds(4));
+        }
+    }
+
+    [RelayCommand]
     private void InspectConnections(AppRowViewModel? row)
     {
         if (row is null)
