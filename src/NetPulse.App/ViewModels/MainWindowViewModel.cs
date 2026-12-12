@@ -125,18 +125,19 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 RequestRestore?.Invoke();
                 _navigationService.Navigate(typeof(FirewallPage));
             }),
-            CreateTrayItem("Exit NetPulse", (_, _) => Application.Current.Shutdown())
+            CreateTrayItem("Exit NetPulse", (_, _) => RequestExit?.Invoke())
         ];
     }
 
     public event Action? RequestRestore;
+    public event Action? RequestExit;
 
     [RelayCommand]
     private void RestartAsAdmin()
     {
         if (ElevationHelper.RestartAsAdministrator())
         {
-            Application.Current.Shutdown();
+            RequestExit?.Invoke();
         }
         else
         {

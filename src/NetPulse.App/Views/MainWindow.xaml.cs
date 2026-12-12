@@ -12,11 +12,13 @@ namespace NetPulse.App.Views;
 public partial class MainWindow : FluentWindow, INavigationWindow
 {
     private readonly ISettingsService _settingsService;
+    private bool _allowClose;
 
     public MainWindowViewModel ViewModel { get; }
 
     public MainWindow(
         MainWindowViewModel viewModel,
+        INavigationViewPageProvider navigationViewPageProvider,
         INavigationService navigationService,
         ISnackbarService snackbarService,
         IContentDialogService contentDialogService,
@@ -29,11 +31,13 @@ public partial class MainWindow : FluentWindow, INavigationWindow
         SystemThemeWatcher.Watch(this);
         InitializeComponent();
 
+        SetPageService(navigationViewPageProvider);
         navigationService.SetNavigationControl(RootNavigation);
         snackbarService.SetSnackbarPresenter(SnackbarPresenter);
         contentDialogService.SetDialogHost(RootContentDialog);
 
         ViewModel.RequestRestore += RestoreWindow;
+        ViewModel.RequestExit += ExitApplication;
     }
 
     public INavigationView GetNavigation() => RootNavigation;
@@ -60,14 +64,23 @@ public partial class MainWindow : FluentWindow, INavigationWindow
     protected override void OnClosing(CancelEventArgs e)
     {
         var settings = _settingsService.Load();
-        if (settings.MinimizeToTray)
+        if (!_allowClose && settings.MinimizeToTray)
         {
             e.Cancel = true;
             Hide();
             return;
         }
 
+        TrayIcon.Dispose();
         base.OnClosing(e);
+        Application.Current.Shutdown();
+    }
+
+    private void ExitApplication()
+    {
+        _allowClose = true;
+        TrayIcon.Dispose();
+        Close();
         Application.Current.Shutdown();
     }
 

@@ -21,7 +21,23 @@ public sealed class ApplicationHostService(
         var settings = settingsService.Load();
         themeManager.ApplyTheme(settings.Theme);
 
-        await trackerEngine.StartAsync(cancellationToken);
+        try
+        {
+            await trackerEngine.StartAsync(cancellationToken);
+        }
+        catch
+        {
+            // Fall back to Demo Mode if ETW session startup is blocked by host policy.
+            trackerEngine.SetDemoMode(true);
+            try
+            {
+                await trackerEngine.StartAsync(cancellationToken);
+            }
+            catch
+            {
+                // Still show the UI so the user can inspect settings/history.
+            }
+        }
 
         await HandleActivationAsync();
     }
@@ -31,15 +47,16 @@ public sealed class ApplicationHostService(
         await trackerEngine.StopAsync(cancellationToken);
     }
 
-    private Task HandleActivationAsync()
+    private async Task HandleActivationAsync()
     {
-        if (!Application.Current.Windows.OfType<MainWindow>().Any())
+        await Application.Current.Dispatcher.InvokeAsync(() =>
         {
-            _navigationWindow = (serviceProvider.GetService(typeof(INavigationWindow)) as INavigationWindow)!;
-            _navigationWindow.ShowWindow();
-            _ = _navigationWindow.Navigate(typeof(DashboardPage));
-        }
-
-        return Task.CompletedTask;
+            if (!Application.Current.Windows.OfType<MainWindow>().Any())
+            {
+                _navigationWindow = (serviceProvider.GetService(typeof(INavigationWindow)) as INavigationWindow)!;
+                _navigationWindow.ShowWindow();
+                _ = _navigationWindow.Navigate(typeof(DashboardPage));
+            }
+        });
     }
 }
