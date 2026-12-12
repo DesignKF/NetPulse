@@ -42,12 +42,16 @@ public static class UpdateScriptBuilder
                     if (Test-Path -LiteralPath $target) {
                         Move-Item -LiteralPath $target -Destination $backup -Force
                     }
-                    Move-Item -LiteralPath $staged -Destination $target -Force
+                    Copy-Item -LiteralPath $staged -Destination $target -Force
+                    Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
                     $replaced = $true
                     break
                 }
                 catch {
-                    if (-not (Test-Path -LiteralPath $target) -and (Test-Path -LiteralPath $backup)) {
+                    if (Test-Path -LiteralPath $backup) {
+                        if (Test-Path -LiteralPath $target) {
+                            Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+                        }
                         Move-Item -LiteralPath $backup -Destination $target -Force -ErrorAction SilentlyContinue
                     }
                     Start-Sleep -Milliseconds 500

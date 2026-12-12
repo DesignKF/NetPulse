@@ -88,17 +88,30 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _trackerEngine.TickUpdated += OnEngineTickUpdated;
         _trackerEngine.AlertRaised += OnEngineAlertRaised;
         _trackerEngine.PendingPromptAdded += OnPendingPromptAdded;
-        UpdateCoordinator.RequestAppExit += () => RequestExit?.Invoke();
+        UpdateCoordinator.RequestAppExit += () => Application.Current?.Dispatcher.Invoke(() => RequestExit?.Invoke());
 
         RefreshStatus();
 
         if (_settingsService.Load().AutoCheckUpdates)
         {
-            _ = Task.Run(async () =>
+            _ = RunStartupUpdateCheckAsync();
+        }
+    }
+
+    private async Task RunStartupUpdateCheckAsync()
+    {
+        try
+        {
+            await Task.Delay(2500);
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher is not null)
             {
-                await Task.Delay(2500);
-                await UpdateCoordinator.CheckForUpdatesAsync(silent: true);
-            });
+                await await dispatcher.InvokeAsync(() => UpdateCoordinator.CheckForUpdatesAsync(silent: true));
+            }
+        }
+        catch
+        {
+            // Ignore transient startup check errors or shutdown races.
         }
     }
 

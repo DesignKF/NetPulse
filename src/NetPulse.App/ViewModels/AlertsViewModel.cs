@@ -18,8 +18,11 @@ public sealed partial class AlertsViewModel : ObservableObject, INavigationAware
     private readonly TrafficTrackerEngine _trackerEngine;
     private readonly AppIconCache _iconCache;
     private readonly ISnackbarService _snackbarService;
+    private readonly List<string> _lastTargetExePaths = [];
 
     private bool _isActivePage;
+    private bool _isRefreshing;
+    private int _ticksSinceRefresh;
 
     [ObservableProperty]
     private ObservableCollection<PendingPromptRowViewModel> _pendingPrompts = [];
@@ -88,6 +91,7 @@ public sealed partial class AlertsViewModel : ObservableObject, INavigationAware
     public async Task OnNavigatedToAsync()
     {
         _isActivePage = true;
+        _ticksSinceRefresh = 0;
         await _trackerEngine.EvaluateQuotasAsync();
         await RefreshAllAsync();
     }
@@ -101,6 +105,7 @@ public sealed partial class AlertsViewModel : ObservableObject, INavigationAware
     [RelayCommand]
     private async Task RefreshAsync()
     {
+        _ticksSinceRefresh = 0;
         await _trackerEngine.EvaluateQuotasAsync();
         await RefreshAllAsync();
     }
@@ -226,86 +231,106 @@ public sealed partial class AlertsViewModel : ObservableObject, INavigationAware
     private void OnEngineTickUpdated(object? sender, EventArgs e)
     {
         if (!_isActivePage) return;
+        if (++_ticksSinceRefresh < 5) return;
+        _ticksSinceRefresh = 0;
         Application.Current?.Dispatcher.BeginInvoke(() => _ = RefreshAllAsync());
     }
 
     private void OnEngineAlertRaised(object? sender, AlertEvent e)
     {
         if (!_isActivePage) return;
+        _ticksSinceRefresh = 0;
         Application.Current?.Dispatcher.BeginInvoke(() => _ = RefreshAllAsync());
     }
 
     private void OnEnginePendingPromptAdded(object? sender, PendingConnectPrompt e)
     {
         if (!_isActivePage) return;
+        _ticksSinceRefresh = 0;
         Application.Current?.Dispatcher.BeginInvoke(() => _ = RefreshAllAsync());
     }
 
     private async Task RefreshAllAsync()
     {
-        var apps = await _trackerEngine.GetAppUsageAsync(TimeRange.AllTime, AppSortField.TotalBytes, descending: true);
-        var currentTargetExe = SelectedQuotaTarget?.ExePath ?? string.Empty;
-
-        var targets = new List<QuotaTargetOption> { new(string.Empty, "Global (All System Traffic)") };
-        foreach (var app in apps)
+        if (_isRefreshing) return;
+        _isRefreshing = true;
+        try
         {
-            if (app.ExePath.StartsWith("System::", StringComparison.Ordinal) ||
-                app.ExePath.StartsWith("pid://", StringComparison.Ordinal) ||
-                app.ExePath.StartsWith("process://", StringComparison.Ordinal))
+            var apps = await _trackerEngine.GetAppUsageAsync(TimeRange.AllTime, AppSortField.TotalBytes, descending: true);
+            var currentTargetExe = SelectedQuotaTarget?.ExePath ?? string.Empty;
+
+            var targets = new List<QuotaTargetOption> { new(string.Empty, "Global (All System Traffic)") };
+            foreach (var app in apps)
             {
-                continue;
+                if (app.ExePath.StartsWith("System::", StringComparison.Ordinal) ||
+                    app.ExePath.StartsWith("pid://", StringComparison.Ordinal) ||
+                    app.ExePath.StartsWith("process://", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                targets.Add(new QuotaTargetOption(app.ExePath, app.DisplayName));
             }
-            targets.Add(new QuotaTargetOption(app.ExePath, app.DisplayName));
+
+            var targetPaths = targets.Select(t => t.ExePath).ToList();
+            if (QuotaTargets.Count == 0 || !targetPaths.SequenceEqual(_lastTargetExePaths, StringComparer.OrdinalIgnoreCase))
+            {
+                _lastTargetExePaths.Clear();
+                _lastTargetExePaths.AddRange(targetPaths);
+                QuotaTargets = new ObservableCollection<QuotaTargetOption>(targets);
+                SelectedQuotaTarget = targets.FirstOrDefault(t =>
+                    string.Equals(t.ExePath, currentTargetExe, StringComparison.OrdinalIgnoreCase)) ?? targets[0];
+            }
+
+            var prompts = _trackerEngine.GetPendingPrompts()
+                .Select(p => new PendingPromptRowViewModel
+                {
+                    ExePath = p.ExePath,
+                    DisplayName = p.DisplayName,
+                    RemoteInfo = p.RemoteInfo,
+                    DetectedText = p.DetectedUtc.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture),
+                    Icon = _iconCache.GetIcon(p.ExePath)
+                })
+                .ToList();
+            PendingPrompts = new ObservableCollection<PendingPromptRowViewModel>(prompts);
+            HasPendingPrompts = prompts.Count > 0;
+
+            var quotaRows = _trackerEngine.GetQuotas()
+                .Select(q => new QuotaRowViewModel
+                {
+                    Id = q.Id,
+                    Source = q,
+                    DisplayName = q.DisplayName,
+                    ExePath = q.ExePath,
+                    Icon = string.IsNullOrWhiteSpace(q.ExePath) ? _iconCache.GetDefaultIcon() : _iconCache.GetIcon(q.ExePath),
+                    PeriodText = q.Period.ToString(),
+                    ProgressValue = Math.Clamp(q.PercentUsed, 0, 100),
+                    PercentText = $"{q.PercentUsed:0.#}%",
+                    UsageSummaryText = $"{ByteFormatter.FormatBytes(q.CurrentBytes)} / {ByteFormatter.FormatBytes(q.LimitBytes)}",
+                    AutoBlockText = q.AutoBlockOnExceed && !q.IsGlobal ? "Auto-Block Enabled" : "Alert Only",
+                    IsEnabled = q.IsEnabled,
+                    Status = q.Status
+                })
+                .ToList();
+            Quotas = new ObservableCollection<QuotaRowViewModel>(quotaRows);
+            HasQuotas = quotaRows.Count > 0;
+
+            var alertRows = (await _trackerEngine.GetAlertsAsync(150))
+                .Select(a => new AlertRowViewModel
+                {
+                    Title = a.Title,
+                    Message = a.Message,
+                    TimestampText = a.TimestampUtc.ToLocalTime().ToString("MMM dd HH:mm:ss", CultureInfo.InvariantCulture),
+                    Severity = a.Severity,
+                    IsRead = a.IsRead
+                })
+                .ToList();
+            Alerts = new ObservableCollection<AlertRowViewModel>(alertRows);
+            HasAlerts = alertRows.Count > 0;
         }
-        QuotaTargets = new ObservableCollection<QuotaTargetOption>(targets);
-        SelectedQuotaTarget = targets.FirstOrDefault(t =>
-            string.Equals(t.ExePath, currentTargetExe, StringComparison.OrdinalIgnoreCase)) ?? targets[0];
-
-        var prompts = _trackerEngine.GetPendingPrompts()
-            .Select(p => new PendingPromptRowViewModel
-            {
-                ExePath = p.ExePath,
-                DisplayName = p.DisplayName,
-                RemoteInfo = p.RemoteInfo,
-                DetectedText = p.DetectedUtc.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture),
-                Icon = _iconCache.GetIcon(p.ExePath)
-            })
-            .ToList();
-        PendingPrompts = new ObservableCollection<PendingPromptRowViewModel>(prompts);
-        HasPendingPrompts = prompts.Count > 0;
-
-        var quotaRows = _trackerEngine.GetQuotas()
-            .Select(q => new QuotaRowViewModel
-            {
-                Id = q.Id,
-                Source = q,
-                DisplayName = q.DisplayName,
-                ExePath = q.ExePath,
-                Icon = string.IsNullOrWhiteSpace(q.ExePath) ? _iconCache.GetDefaultIcon() : _iconCache.GetIcon(q.ExePath),
-                PeriodText = q.Period.ToString(),
-                ProgressValue = Math.Clamp(q.PercentUsed, 0, 100),
-                PercentText = $"{q.PercentUsed:0.#}%",
-                UsageSummaryText = $"{ByteFormatter.FormatBytes(q.CurrentBytes)} / {ByteFormatter.FormatBytes(q.LimitBytes)}",
-                AutoBlockText = q.AutoBlockOnExceed && !q.IsGlobal ? "Auto-Block Enabled" : "Alert Only",
-                IsEnabled = q.IsEnabled,
-                Status = q.Status
-            })
-            .ToList();
-        Quotas = new ObservableCollection<QuotaRowViewModel>(quotaRows);
-        HasQuotas = quotaRows.Count > 0;
-
-        var alertRows = (await _trackerEngine.GetAlertsAsync(150))
-            .Select(a => new AlertRowViewModel
-            {
-                Title = a.Title,
-                Message = a.Message,
-                TimestampText = a.TimestampUtc.ToLocalTime().ToString("MMM dd HH:mm:ss", CultureInfo.InvariantCulture),
-                Severity = a.Severity,
-                IsRead = a.IsRead
-            })
-            .ToList();
-        Alerts = new ObservableCollection<AlertRowViewModel>(alertRows);
-        HasAlerts = alertRows.Count > 0;
+        finally
+        {
+            _isRefreshing = false;
+        }
     }
 
     public sealed record QuotaTargetOption(string ExePath, string DisplayName);

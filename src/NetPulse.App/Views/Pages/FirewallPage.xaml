@@ -241,7 +241,7 @@
           ItemsSource="{Binding ViewModel.Rules}"
           ScrollViewer.HorizontalScrollBarVisibility="Disabled"
           VirtualizingPanel.IsVirtualizing="True"
-          VirtualizingPanel.VirtualizationMode="Recycling"
+          VirtualizingPanel.VirtualizationMode="Standard"
         >
           <ListView.ItemContainerStyle>
             <Style TargetType="ListViewItem">

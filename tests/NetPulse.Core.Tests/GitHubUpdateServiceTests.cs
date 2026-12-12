@@ -170,6 +170,7 @@ public sealed class GitHubUpdateServiceTests : IDisposable
 
         Assert.Contains("$targetPid = 4242", script);
         Assert.Contains(@"C:\Users\O''Brien\NetPulse.exe", script);
+        Assert.Contains("Copy-Item -LiteralPath $staged -Destination $target -Force", script);
         Assert.Contains("Start-Process -FilePath $target -Verb RunAs", script);
     }
 

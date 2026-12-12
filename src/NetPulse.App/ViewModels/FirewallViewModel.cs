@@ -24,6 +24,7 @@ public sealed partial class FirewallViewModel : ObservableObject, INavigationAwa
     private readonly ISnackbarService _snackbarService;
 
     private bool _suppressSettingsSync;
+    private bool _isRefreshing;
 
     [ObservableProperty]
     private ObservableCollection<FirewallRowViewModel> _rules = [];
@@ -144,107 +145,120 @@ public sealed partial class FirewallViewModel : ObservableObject, INavigationAwa
     [RelayCommand]
     private async Task RefreshAsync()
     {
-        SyncSettingsFromStore();
-        IsLockdownActive = _trackerEngine.IsLockdownActive;
-
-        var activeRules = _trackerEngine.GetCurrentFirewallRules()
-            .ToDictionary(r => r.ExePath, StringComparer.OrdinalIgnoreCase);
-
-        var activeThrottles = _trackerEngine.GetThrottleRules()
-            .ToDictionary(t => t.ExePath, t => t.LimitBytesPerSec, StringComparer.OrdinalIgnoreCase);
-
-        var knownApps = await _trackerEngine.GetAppUsageAsync(
-            TimeRange.AllTime,
-            AppSortField.TotalBytes,
-            descending: true);
-
-        var merged = new Dictionary<string, FirewallRowViewModel>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var rule in activeRules.Values)
+        _isRefreshing = true;
+        try
         {
-            activeThrottles.TryGetValue(rule.ExePath, out var limitBps);
-            merged[rule.ExePath] = new FirewallRowViewModel(limitBps, OnRowThrottleChanged)
-            {
-                ExePath = rule.ExePath,
-                DisplayName = rule.DisplayName,
-                Icon = _iconCache.GetIcon(rule.ExePath),
-                BlockOutbound = rule.BlockOutbound,
-                BlockInbound = rule.BlockInbound,
-                ExpiresAtUtc = rule.ExpiresAtUtc,
-                UntilRestart = rule.UntilRestart,
-                UsageSummaryText = "Firewall Rule"
-            };
-        }
+            SyncSettingsFromStore();
+            IsLockdownActive = _trackerEngine.IsLockdownActive;
 
-        foreach (var app in knownApps)
-        {
-            if ((app.ExePath.StartsWith("System::", StringComparison.Ordinal) ||
-                 app.ExePath.StartsWith("pid://", StringComparison.Ordinal) ||
-                 app.ExePath.StartsWith("process://", StringComparison.Ordinal)) &&
-                !activeRules.ContainsKey(app.ExePath))
-            {
-                continue;
-            }
+            var activeRules = _trackerEngine.GetCurrentFirewallRules()
+                .ToDictionary(r => r.ExePath, StringComparer.OrdinalIgnoreCase);
 
-            if (merged.TryGetValue(app.ExePath, out var existing))
+            var activeThrottles = _trackerEngine.GetThrottleRules()
+                .ToDictionary(t => t.ExePath, t => t.LimitBytesPerSec, StringComparer.OrdinalIgnoreCase);
+
+            var knownApps = await _trackerEngine.GetAppUsageAsync(
+                TimeRange.AllTime,
+                AppSortField.TotalBytes,
+                descending: true);
+
+            var merged = new Dictionary<string, FirewallRowViewModel>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var rule in activeRules.Values)
             {
-                existing.UsageSummaryText = $"{ByteFormatter.FormatBytes(app.TotalBytes)} all-time";
-            }
-            else
-            {
-                activeThrottles.TryGetValue(app.ExePath, out var limitBps);
-                merged[app.ExePath] = new FirewallRowViewModel(limitBps, OnRowThrottleChanged)
+                activeThrottles.TryGetValue(rule.ExePath, out var limitBps);
+                merged[rule.ExePath] = new FirewallRowViewModel(limitBps, OnRowThrottleChanged)
                 {
-                    ExePath = app.ExePath,
-                    DisplayName = app.DisplayName,
-                    Icon = _iconCache.GetIcon(app.ExePath),
-                    BlockOutbound = app.IsBlockedOutbound,
-                    BlockInbound = app.IsBlockedInbound,
-                    ExpiresAtUtc = app.BlockExpiresAtUtc,
-                    UntilRestart = app.BlockUntilRestart,
-                    UsageSummaryText = $"{ByteFormatter.FormatBytes(app.TotalBytes)} all-time"
+                    ExePath = rule.ExePath,
+                    DisplayName = rule.DisplayName,
+                    Icon = _iconCache.GetIcon(rule.ExePath),
+                    BlockOutbound = rule.BlockOutbound,
+                    BlockInbound = rule.BlockInbound,
+                    ExpiresAtUtc = rule.ExpiresAtUtc,
+                    UntilRestart = rule.UntilRestart,
+                    UsageSummaryText = "Firewall Rule"
                 };
             }
+
+            foreach (var app in knownApps)
+            {
+                if ((app.ExePath.StartsWith("System::", StringComparison.Ordinal) ||
+                     app.ExePath.StartsWith("pid://", StringComparison.Ordinal) ||
+                     app.ExePath.StartsWith("process://", StringComparison.Ordinal)) &&
+                    !activeRules.ContainsKey(app.ExePath))
+                {
+                    continue;
+                }
+
+                if (merged.TryGetValue(app.ExePath, out var existing))
+                {
+                    existing.UsageSummaryText = $"{ByteFormatter.FormatBytes(app.TotalBytes)} all-time";
+                }
+                else
+                {
+                    activeThrottles.TryGetValue(app.ExePath, out var limitBps);
+                    merged[app.ExePath] = new FirewallRowViewModel(limitBps, OnRowThrottleChanged)
+                    {
+                        ExePath = app.ExePath,
+                        DisplayName = app.DisplayName,
+                        Icon = _iconCache.GetIcon(app.ExePath),
+                        BlockOutbound = app.IsBlockedOutbound,
+                        BlockInbound = app.IsBlockedInbound,
+                        ExpiresAtUtc = app.BlockExpiresAtUtc,
+                        UntilRestart = app.BlockUntilRestart,
+                        UsageSummaryText = $"{ByteFormatter.FormatBytes(app.TotalBytes)} all-time"
+                    };
+                }
+            }
+
+            var allRows = merged.Values.ToList();
+            BlockedCount = allRows.Count(r => r.IsBlocked);
+            OutboundBlockedCount = allRows.Count(r => r.BlockOutbound);
+            InboundBlockedCount = allRows.Count(r => r.BlockInbound);
+            ThrottledCount = activeThrottles.Count;
+
+            FirewallStatusText = _trackerEngine.IsDemoMode
+                ? "Simulated Firewall (Demo)"
+                : (_trackerEngine.IsElevated ? "Windows Defender Firewall Active" : "Admin Required for Changes");
+
+            ThrottleCapabilityText = _trackerEngine.GetThrottleCapability().Message;
+
+            IEnumerable<FirewallRowViewModel> filtered = allRows;
+            if (ShowBlockedOnly)
+            {
+                filtered = filtered.Where(r => r.IsBlocked || r.SelectedThrottleLimitBps > 0);
+            }
+
+            if (!string.IsNullOrWhiteSpace(SearchText))
+            {
+                var term = SearchText.Trim();
+                filtered = filtered.Where(r =>
+                    r.DisplayName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    r.ExePath.Contains(term, StringComparison.OrdinalIgnoreCase));
+            }
+
+            var ordered = filtered
+                .OrderByDescending(r => r.IsBlocked)
+                .ThenByDescending(r => r.SelectedThrottleLimitBps > 0)
+                .ThenBy(r => r.DisplayName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            Rules = new ObservableCollection<FirewallRowViewModel>(ordered);
+            IsEmpty = ordered.Count == 0;
         }
-
-        var allRows = merged.Values.ToList();
-        BlockedCount = allRows.Count(r => r.IsBlocked);
-        OutboundBlockedCount = allRows.Count(r => r.BlockOutbound);
-        InboundBlockedCount = allRows.Count(r => r.BlockInbound);
-        ThrottledCount = activeThrottles.Count;
-
-        FirewallStatusText = _trackerEngine.IsDemoMode
-            ? "Simulated Firewall (Demo)"
-            : (_trackerEngine.IsElevated ? "Windows Defender Firewall Active" : "Admin Required for Changes");
-
-        ThrottleCapabilityText = _trackerEngine.GetThrottleCapability().Message;
-
-        IEnumerable<FirewallRowViewModel> filtered = allRows;
-        if (ShowBlockedOnly)
+        finally
         {
-            filtered = filtered.Where(r => r.IsBlocked || r.SelectedThrottleLimitBps > 0);
+            _isRefreshing = false;
         }
-
-        if (!string.IsNullOrWhiteSpace(SearchText))
-        {
-            var term = SearchText.Trim();
-            filtered = filtered.Where(r =>
-                r.DisplayName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                r.ExePath.Contains(term, StringComparison.OrdinalIgnoreCase));
-        }
-
-        var ordered = filtered
-            .OrderByDescending(r => r.IsBlocked)
-            .ThenByDescending(r => r.SelectedThrottleLimitBps > 0)
-            .ThenBy(r => r.DisplayName, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        Rules = new ObservableCollection<FirewallRowViewModel>(ordered);
-        IsEmpty = ordered.Count == 0;
     }
 
     private async Task OnRowThrottleChanged(FirewallRowViewModel row, long limitBps)
     {
+        if (_isRefreshing || !Rules.Contains(row))
+        {
+            return;
+        }
+
         try
         {
             await _trackerEngine.SetAppThrottleAsync(row.ExePath, row.DisplayName, limitBps);
