@@ -1,0 +1,40 @@
+name: Build and Test NetPulse
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  windows-build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore NetPulse.sln
+
+      - name: Build solution (Release)
+        run: dotnet build NetPulse.sln --configuration Release --no-restore
+
+      - name: Run unit tests
+        run: dotnet test tests/NetPulse.Core.Tests/NetPulse.Core.Tests.csproj --configuration Release --no-build --verbosity normal
+
+      - name: Publish self-contained single-file Windows executable
+        run: dotnet publish src/NetPulse.App/NetPulse.App.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/win-x64
+
+      - name: Upload NetPulse Windows executable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetPulse-win-x64
+          path: publish/win-x64/NetPulse.exe
+          if-no-files-found: error

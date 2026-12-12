@@ -1,0 +1,273 @@
+<Page
+  x:Class="NetPulse.App.Views.Pages.ConnectionsPage"
+  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+  xmlns:local="clr-namespace:NetPulse.App.Views.Pages"
+  xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+  Title="Connections"
+  d:DataContext="{d:DesignInstance local:ConnectionsPage, IsDesignTimeCreatable=False}"
+  ui:Design.Background="{DynamicResource ApplicationBackgroundBrush}"
+  ui:Design.Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+  Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+  mc:Ignorable="d"
+>
+  <Grid Margin="24,16,24,24">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+
+    <!-- Header -->
+    <Grid Grid.Row="0" Margin="0,0,0,14">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
+      <StackPanel>
+        <TextBlock FontSize="26" FontWeight="SemiBold" Text="Live Connections &amp; Remote Hosts" />
+        <TextBlock
+          Margin="0,3,0,0"
+          FontSize="13"
+          Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+          Text="Inspect open TCP/UDP sockets, remote IP addresses, resolved hostnames, and connection states"
+        />
+      </StackPanel>
+
+      <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal">
+        <Border
+          Margin="0,0,10,0"
+          Padding="10,6"
+          Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+          BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+          BorderThickness="1"
+          CornerRadius="6"
+        >
+          <TextBlock FontSize="12.5" FontWeight="SemiBold">
+            <Run Text="{Binding ViewModel.VisibleCount, Mode=OneWay}" />
+            <Run Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text=" / " />
+            <Run Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="{Binding ViewModel.TotalSocketsCount, Mode=OneWay}" />
+            <Run Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text=" sockets" />
+          </TextBlock>
+        </Border>
+        <ui:Button
+          Margin="0,0,8,0"
+          Command="{Binding ViewModel.TogglePauseCommand}"
+        >
+          <ui:Button.Style>
+            <Style BasedOn="{StaticResource {x:Type ui:Button}}" TargetType="ui:Button">
+              <Setter Property="Icon" Value="{ui:SymbolIcon Pause20}" />
+              <Setter Property="Content" Value="Pause" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding ViewModel.IsPaused}" Value="True">
+                  <Setter Property="Icon" Value="{ui:SymbolIcon Play20}" />
+                  <Setter Property="Content" Value="Resume" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </ui:Button.Style>
+        </ui:Button>
+        <ui:Button
+          Appearance="Primary"
+          Command="{Binding ViewModel.RefreshCommand}"
+          Content="Refresh"
+          Icon="{ui:SymbolIcon ArrowClockwise20}"
+        />
+      </StackPanel>
+    </Grid>
+
+    <!-- Filter Bar -->
+    <Border Grid.Row="1" Margin="0,0,0,12" Padding="12" Style="{StaticResource FluentCardStyle}">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="12" />
+          <ColumnDefinition Width="110" />
+          <ColumnDefinition Width="8" />
+          <ColumnDefinition Width="145" />
+          <ColumnDefinition Width="14" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <ui:TextBox
+          Grid.Column="0"
+          Icon="{ui:SymbolIcon Search20}"
+          PlaceholderText="Filter by app, remote IP, hostname, or port..."
+          Text="{Binding ViewModel.SearchText, UpdateSourceTrigger=PropertyChanged}"
+        />
+
+        <ComboBox
+          Grid.Column="2"
+          ItemsSource="{Binding ViewModel.ProtocolOptions}"
+          SelectedItem="{Binding ViewModel.SelectedProtocol, Mode=TwoWay}"
+        />
+
+        <ComboBox
+          Grid.Column="4"
+          ItemsSource="{Binding ViewModel.StateOptions}"
+          SelectedItem="{Binding ViewModel.SelectedState, Mode=TwoWay}"
+        />
+
+        <CheckBox
+          Grid.Column="6"
+          VerticalAlignment="Center"
+          Content="Resolve Hostnames"
+          IsChecked="{Binding ViewModel.ResolveHostnames, Mode=TwoWay}"
+        />
+      </Grid>
+    </Border>
+
+    <!-- Socket Table -->
+    <Border Grid.Row="2" Padding="0" Style="{StaticResource FluentCardStyle}">
+      <Grid>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Border
+          Padding="16,10"
+          BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+          BorderThickness="0,0,0,1"
+        >
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="32" />
+              <ColumnDefinition Width="1.4*" />
+              <ColumnDefinition Width="65" />
+              <ColumnDefinition Width="72" />
+              <ColumnDefinition Width="1.2*" />
+              <ColumnDefinition Width="1.3*" />
+              <ColumnDefinition Width="1.5*" />
+              <ColumnDefinition Width="105" />
+              <ColumnDefinition Width="82" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="1" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Application" />
+            <TextBlock Grid.Column="2" HorizontalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="PID" />
+            <TextBlock Grid.Column="3" HorizontalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Proto" />
+            <TextBlock Grid.Column="4" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Local Endpoint" />
+            <TextBlock Grid.Column="5" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Remote Endpoint" />
+            <TextBlock Grid.Column="6" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Remote Hostname" />
+            <TextBlock Grid.Column="7" HorizontalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="State" />
+            <TextBlock Grid.Column="8" HorizontalAlignment="Right" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Actions" />
+          </Grid>
+        </Border>
+
+        <TextBlock
+          Grid.Row="1"
+          HorizontalAlignment="Center"
+          VerticalAlignment="Center"
+          Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+          Text="No active connections match the current filter."
+          Visibility="{Binding ViewModel.IsEmpty, Converter={StaticResource BoolToVisibilityConverter}}"
+        />
+
+        <ListView
+          Grid.Row="1"
+          Background="Transparent"
+          BorderThickness="0"
+          ItemsSource="{Binding ViewModel.Connections}"
+          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+          VirtualizingPanel.IsVirtualizing="True"
+          VirtualizingPanel.VirtualizationMode="Recycling"
+        >
+          <ListView.ItemContainerStyle>
+            <Style TargetType="ListViewItem">
+              <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+              <Setter Property="Padding" Value="16,7" />
+              <Setter Property="BorderBrush" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+              <Setter Property="BorderThickness" Value="0,0,0,1" />
+            </Style>
+          </ListView.ItemContainerStyle>
+
+          <ListView.ItemTemplate>
+            <DataTemplate>
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="32" />
+                  <ColumnDefinition Width="1.4*" />
+                  <ColumnDefinition Width="65" />
+                  <ColumnDefinition Width="72" />
+                  <ColumnDefinition Width="1.2*" />
+                  <ColumnDefinition Width="1.3*" />
+                  <ColumnDefinition Width="1.5*" />
+                  <ColumnDefinition Width="105" />
+                  <ColumnDefinition Width="82" />
+                </Grid.ColumnDefinitions>
+
+                <Image Width="20" Height="20" HorizontalAlignment="Left" VerticalAlignment="Center" Source="{Binding Icon}" />
+                <TextBlock Grid.Column="1" Margin="0,0,8,0" VerticalAlignment="Center" FontSize="13" FontWeight="SemiBold" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="2" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="{Binding ProcessId}" />
+                <TextBlock Grid.Column="3" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="12" FontWeight="Medium" Text="{Binding Protocol}" />
+                <TextBlock Grid.Column="4" Margin="0,0,8,0" VerticalAlignment="Center" FontFamily="Consolas" FontSize="11.5" Text="{Binding LocalEndpoint}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="5" Margin="0,0,8,0" VerticalAlignment="Center" FontFamily="Consolas" FontSize="11.5" Text="{Binding RemoteEndpoint}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="6" Margin="0,0,8,0" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource DownloadBrush}" Text="{Binding RemoteHostDisplay}" TextTrimming="CharacterEllipsis" />
+
+                <Border Grid.Column="7" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="8,2" CornerRadius="8">
+                  <Border.Style>
+                    <Style TargetType="Border">
+                      <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsEstablished}" Value="True">
+                          <Setter Property="Background" Value="{StaticResource AllowedSubtleBrush}" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding IsBlocked}" Value="True">
+                          <Setter Property="Background" Value="{StaticResource BlockedSubtleBrush}" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Border.Style>
+                  <TextBlock FontSize="11" FontWeight="SemiBold" Text="{Binding State}">
+                    <TextBlock.Style>
+                      <Style TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding IsEstablished}" Value="True">
+                            <Setter Property="Foreground" Value="{StaticResource AllowedBrush}" />
+                          </DataTrigger>
+                          <DataTrigger Binding="{Binding IsBlocked}" Value="True">
+                            <Setter Property="Foreground" Value="{StaticResource BlockedBrush}" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </TextBlock.Style>
+                  </TextBlock>
+                </Border>
+
+                <StackPanel Grid.Column="8" HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal">
+                  <ui:Button
+                    Margin="0,0,4,0"
+                    Command="{Binding DataContext.ViewModel.CopyRemoteCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                    CommandParameter="{Binding}"
+                    Icon="{ui:SymbolIcon Copy20}"
+                    ToolTip="Copy remote endpoint"
+                  />
+                  <ui:Button
+                    Command="{Binding DataContext.ViewModel.ToggleBlockAppCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                    CommandParameter="{Binding}"
+                    ToolTip="Block or unblock this application"
+                  >
+                    <ui:Button.Style>
+                      <Style BasedOn="{StaticResource {x:Type ui:Button}}" TargetType="ui:Button">
+                        <Setter Property="Appearance" Value="Secondary" />
+                        <Setter Property="Icon" Value="{ui:SymbolIcon ShieldLock20}" />
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding IsBlocked}" Value="True">
+                            <Setter Property="Appearance" Value="Danger" />
+                            <Setter Property="Icon" Value="{ui:SymbolIcon LockOpen20}" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </ui:Button.Style>
+                  </ui:Button>
+                </StackPanel>
+              </Grid>
+            </DataTemplate>
+          </ListView.ItemTemplate>
+        </ListView>
+      </Grid>
+    </Border>
+  </Grid>
+</Page>

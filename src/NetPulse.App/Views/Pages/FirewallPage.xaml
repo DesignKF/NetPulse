@@ -1,0 +1,270 @@
+<Page
+  x:Class="NetPulse.App.Views.Pages.FirewallPage"
+  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+  xmlns:local="clr-namespace:NetPulse.App.Views.Pages"
+  xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+  Title="Firewall"
+  d:DataContext="{d:DesignInstance local:FirewallPage, IsDesignTimeCreatable=False}"
+  ui:Design.Background="{DynamicResource ApplicationBackgroundBrush}"
+  ui:Design.Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+  Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+  mc:Ignorable="d"
+>
+  <Grid Margin="24,16,24,24">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+
+    <!-- Header -->
+    <Grid Grid.Row="0" Margin="0,0,0,14">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
+      <StackPanel>
+        <TextBlock FontSize="26" FontWeight="SemiBold" Text="App Firewall &amp; Access Control" />
+        <TextBlock
+          Margin="0,3,0,0"
+          FontSize="13"
+          Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+          Text="Block individual applications outbound or inbound via Windows Defender Firewall"
+        />
+      </StackPanel>
+
+      <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal">
+        <ui:Button
+          Margin="0,0,8,0"
+          Appearance="Primary"
+          Command="{Binding ViewModel.BlockProgramCommand}"
+          Content="Block Program..."
+          Icon="{ui:SymbolIcon Add24}"
+        />
+        <ui:Button
+          Margin="0,0,8,0"
+          Command="{Binding ViewModel.SyncFirewallCommand}"
+          Content="Sync Rules"
+          Icon="{ui:SymbolIcon ArrowSyncCheckmark24}"
+        />
+        <ui:Button
+          Appearance="Danger"
+          Command="{Binding ViewModel.UnblockAllCommand}"
+          Content="Unblock All"
+          Icon="{ui:SymbolIcon LockOpen24}"
+        />
+      </StackPanel>
+    </Grid>
+
+    <!-- Summary Strip -->
+    <Grid Grid.Row="1" Margin="0,0,0,12">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="12" />
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="12" />
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="12" />
+        <ColumnDefinition Width="1.4*" />
+      </Grid.ColumnDefinitions>
+
+      <Border Grid.Column="0" Style="{StaticResource FluentCardStyle}" Padding="14,10">
+        <StackPanel>
+          <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Blocked Apps" />
+          <TextBlock Margin="0,4,0,0" FontSize="22" FontWeight="Bold" Foreground="{StaticResource BlockedBrush}" Text="{Binding ViewModel.BlockedCount, Mode=OneWay}" />
+        </StackPanel>
+      </Border>
+      <Border Grid.Column="2" Style="{StaticResource FluentCardStyle}" Padding="14,10">
+        <StackPanel>
+          <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Outbound Blocks" />
+          <TextBlock Margin="0,4,0,0" FontSize="22" FontWeight="Bold" Text="{Binding ViewModel.OutboundBlockedCount, Mode=OneWay}" />
+        </StackPanel>
+      </Border>
+      <Border Grid.Column="4" Style="{StaticResource FluentCardStyle}" Padding="14,10">
+        <StackPanel>
+          <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Inbound Blocks" />
+          <TextBlock Margin="0,4,0,0" FontSize="22" FontWeight="Bold" Text="{Binding ViewModel.InboundBlockedCount, Mode=OneWay}" />
+        </StackPanel>
+      </Border>
+      <Border Grid.Column="6" Style="{StaticResource FluentCardStyle}" Padding="14,10">
+        <StackPanel>
+          <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Firewall Engine" />
+          <TextBlock Margin="0,6,0,0" FontSize="14.5" FontWeight="SemiBold" Text="{Binding ViewModel.FirewallStatusText, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+      </Border>
+    </Grid>
+
+    <!-- Filter Toolbar -->
+    <Border Grid.Row="2" Margin="0,0,0,12" Padding="12" Style="{StaticResource FluentCardStyle}">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="16" />
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="12" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <ui:TextBox
+          Grid.Column="0"
+          Icon="{ui:SymbolIcon Search20}"
+          PlaceholderText="Filter applications or executable paths..."
+          Text="{Binding ViewModel.SearchText, UpdateSourceTrigger=PropertyChanged}"
+        />
+
+        <CheckBox
+          Grid.Column="2"
+          VerticalAlignment="Center"
+          Content="Blocked apps only"
+          IsChecked="{Binding ViewModel.ShowBlockedOnly, Mode=TwoWay}"
+        />
+
+        <ui:Button
+          Grid.Column="4"
+          Command="{Binding ViewModel.RefreshCommand}"
+          Content="Refresh"
+          Icon="{ui:SymbolIcon ArrowClockwise20}"
+        />
+      </Grid>
+    </Border>
+
+    <!-- Rules Table -->
+    <Border Grid.Row="3" Padding="0" Style="{StaticResource FluentCardStyle}">
+      <Grid>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Border
+          Padding="16,10"
+          BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+          BorderThickness="0,0,0,1"
+        >
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="36" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="115" />
+              <ColumnDefinition Width="120" />
+              <ColumnDefinition Width="120" />
+              <ColumnDefinition Width="85" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="1" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Program &amp; Path" />
+            <TextBlock Grid.Column="2" HorizontalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Status" />
+            <TextBlock Grid.Column="3" HorizontalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Block Outbound" />
+            <TextBlock Grid.Column="4" HorizontalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Block Inbound" />
+            <TextBlock Grid.Column="5" HorizontalAlignment="Right" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Clear" />
+          </Grid>
+        </Border>
+
+        <TextBlock
+          Grid.Row="1"
+          HorizontalAlignment="Center"
+          VerticalAlignment="Center"
+          Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+          Text="No firewall rules or tracked applications match your filter. Click 'Block Program...' to add one."
+          Visibility="{Binding ViewModel.IsEmpty, Converter={StaticResource BoolToVisibilityConverter}}"
+        />
+
+        <ListView
+          Grid.Row="1"
+          Background="Transparent"
+          BorderThickness="0"
+          ItemsSource="{Binding ViewModel.Rules}"
+          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+          VirtualizingPanel.IsVirtualizing="True"
+          VirtualizingPanel.VirtualizationMode="Recycling"
+        >
+          <ListView.ItemContainerStyle>
+            <Style TargetType="ListViewItem">
+              <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+              <Setter Property="Padding" Value="16,10" />
+              <Setter Property="BorderBrush" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+              <Setter Property="BorderThickness" Value="0,0,0,1" />
+            </Style>
+          </ListView.ItemContainerStyle>
+
+          <ListView.ItemTemplate>
+            <DataTemplate>
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="36" />
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="115" />
+                  <ColumnDefinition Width="120" />
+                  <ColumnDefinition Width="120" />
+                  <ColumnDefinition Width="85" />
+                </Grid.ColumnDefinitions>
+
+                <Image Width="24" Height="24" HorizontalAlignment="Left" VerticalAlignment="Center" Source="{Binding Icon}" />
+
+                <StackPanel Grid.Column="1" Margin="0,0,12,0" VerticalAlignment="Center">
+                  <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
+                  <TextBlock FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="{Binding ExePath}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+
+                <Border Grid.Column="2" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="10,3" CornerRadius="10">
+                  <Border.Style>
+                    <Style TargetType="Border">
+                      <Setter Property="Background" Value="{StaticResource AllowedSubtleBrush}" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsBlocked}" Value="True">
+                          <Setter Property="Background" Value="{StaticResource BlockedSubtleBrush}" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Border.Style>
+                  <TextBlock FontSize="11" FontWeight="SemiBold" Text="{Binding StatusText}">
+                    <TextBlock.Style>
+                      <Style TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{StaticResource AllowedBrush}" />
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding IsBlocked}" Value="True">
+                            <Setter Property="Foreground" Value="{StaticResource BlockedBrush}" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </TextBlock.Style>
+                  </TextBlock>
+                </Border>
+
+                <ui:ToggleSwitch
+                  Grid.Column="3"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Center"
+                  Command="{Binding DataContext.ViewModel.ToggleOutboundCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                  CommandParameter="{Binding}"
+                  IsChecked="{Binding BlockOutbound, Mode=OneWay}"
+                />
+
+                <ui:ToggleSwitch
+                  Grid.Column="4"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Center"
+                  Command="{Binding DataContext.ViewModel.ToggleInboundCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                  CommandParameter="{Binding}"
+                  IsChecked="{Binding BlockInbound, Mode=OneWay}"
+                />
+
+                <ui:Button
+                  Grid.Column="5"
+                  HorizontalAlignment="Right"
+                  VerticalAlignment="Center"
+                  Command="{Binding DataContext.ViewModel.RemoveRuleCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                  CommandParameter="{Binding}"
+                  Icon="{ui:SymbolIcon Delete20}"
+                  ToolTip="Remove NetPulse block rule for this app"
+                />
+              </Grid>
+            </DataTemplate>
+          </ListView.ItemTemplate>
+        </ListView>
+      </Grid>
+    </Border>
+  </Grid>
+</Page>

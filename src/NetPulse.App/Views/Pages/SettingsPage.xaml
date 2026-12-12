@@ -1,0 +1,169 @@
+<Page
+  x:Class="NetPulse.App.Views.Pages.SettingsPage"
+  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+  xmlns:local="clr-namespace:NetPulse.App.Views.Pages"
+  xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+  Title="Settings"
+  d:DataContext="{d:DesignInstance local:SettingsPage, IsDesignTimeCreatable=False}"
+  ui:Design.Background="{DynamicResource ApplicationBackgroundBrush}"
+  ui:Design.Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+  Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+  mc:Ignorable="d"
+>
+  <ScrollViewer Padding="24,16,24,24" VerticalScrollBarVisibility="Auto">
+    <StackPanel MaxWidth="860" HorizontalAlignment="Left">
+      <TextBlock FontSize="26" FontWeight="SemiBold" Text="Settings" />
+      <TextBlock
+        Margin="0,3,0,18"
+        FontSize="13"
+        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+        Text="Customize NetPulse appearance, network capture behavior, startup, and long-term history retention"
+      />
+
+      <!-- Appearance -->
+      <TextBlock Margin="0,0,0,8" FontSize="15" FontWeight="SemiBold" Text="Appearance &amp; Units" />
+
+      <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon DarkTheme20}">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock FontSize="14" FontWeight="Medium" Text="Application Theme" />
+            <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Choose Windows 11 Mica Light, Dark, or follow system theme" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ComboBox
+          Width="200"
+          DisplayMemberPath="Label"
+          ItemsSource="{Binding ViewModel.ThemeOptions}"
+          SelectedValue="{Binding ViewModel.SelectedTheme, Mode=TwoWay}"
+          SelectedValuePath="Value"
+        />
+      </ui:CardControl>
+
+      <ui:CardControl Margin="0,0,0,20" Icon="{ui:SymbolIcon Gauge24}">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock FontSize="14" FontWeight="Medium" Text="Throughput Display Units" />
+            <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Display live speeds in Bytes/sec (KB/s, MB/s) or Bits/sec (Kbps, Mbps)" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ComboBox
+          Width="230"
+          DisplayMemberPath="Label"
+          ItemsSource="{Binding ViewModel.SpeedUnitOptions}"
+          SelectedValue="{Binding ViewModel.SelectedSpeedUnit, Mode=TwoWay}"
+          SelectedValuePath="Value"
+        />
+      </ui:CardControl>
+
+      <!-- Monitoring & System -->
+      <TextBlock Margin="0,0,0,8" FontSize="15" FontWeight="SemiBold" Text="Monitoring &amp; Behavior" />
+
+      <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon NetworkCheck24}">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock FontSize="14" FontWeight="Medium" Text="Exclude Loopback Traffic" />
+            <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Ignore 127.0.0.1 and ::1 local inter-process traffic in usage totals" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch IsChecked="{Binding ViewModel.ExcludeLoopbackTraffic, Mode=TwoWay}" />
+      </ui:CardControl>
+
+      <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon Globe24}">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock FontSize="14" FontWeight="Medium" Text="Resolve Remote Hostnames (Reverse DNS)" />
+            <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Display domain names alongside remote IP addresses in the Connections inspector" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch IsChecked="{Binding ViewModel.ResolveHostnames, Mode=TwoWay}" />
+      </ui:CardControl>
+
+      <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon Desktop20}">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock FontSize="14" FontWeight="Medium" Text="Start Automatically with Windows" />
+            <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Launch NetPulse at sign-in to maintain continuous long-term traffic logs" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch IsChecked="{Binding ViewModel.StartWithWindows, Mode=TwoWay}" />
+      </ui:CardControl>
+
+      <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon Window24}">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock FontSize="14" FontWeight="Medium" Text="Minimize to System Tray on Close" />
+            <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Keep monitoring silently in the background when closing the window" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch IsChecked="{Binding ViewModel.MinimizeToTray, Mode=TwoWay}" />
+      </ui:CardControl>
+
+      <ui:CardControl Margin="0,0,0,20" Icon="{ui:SymbolIcon Sparkle24}">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock FontSize="14" FontWeight="Medium" Text="Demo Mode (Simulated Traffic)" />
+            <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Preview live graphs, app sorting, and firewall blocking with simulated Windows apps" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch IsChecked="{Binding ViewModel.DemoMode, Mode=TwoWay}" />
+      </ui:CardControl>
+
+      <!-- Storage & Data -->
+      <TextBlock Margin="0,0,0,8" FontSize="15" FontWeight="SemiBold" Text="Data &amp; Long-Term Storage" />
+
+      <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon Clock20}">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock FontSize="14" FontWeight="Medium" Text="Daily History Retention" />
+            <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Minute summaries keep 7 days, hourly summaries 90 days, daily totals per policy" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ComboBox
+          Width="200"
+          DisplayMemberPath="Label"
+          ItemsSource="{Binding ViewModel.RetentionOptions}"
+          SelectedValue="{Binding ViewModel.RetentionDays, Mode=TwoWay}"
+          SelectedValuePath="Days"
+        />
+      </ui:CardControl>
+
+      <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon Database24}">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock FontSize="14" FontWeight="Medium" Text="Local SQLite Telemetry Store" />
+            <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="{Binding ViewModel.DatabasePath, Mode=OneWay}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <StackPanel Orientation="Horizontal">
+          <TextBlock Margin="0,0,12,0" VerticalAlignment="Center" FontWeight="SemiBold" Text="{Binding ViewModel.DatabaseSizeText, Mode=OneWay}" />
+          <ui:Button
+            Margin="0,0,8,0"
+            Command="{Binding ViewModel.ExportAllHistoryCommand}"
+            Content="Backup"
+            Icon="{ui:SymbolIcon ArrowExportLtr20}"
+          />
+          <ui:Button
+            Appearance="Danger"
+            Command="{Binding ViewModel.ClearHistoryCommand}"
+            Content="Clear History"
+            Icon="{ui:SymbolIcon Delete20}"
+          />
+        </StackPanel>
+      </ui:CardControl>
+
+      <!-- About -->
+      <ui:CardControl Margin="0,12,0,0" Icon="{ui:SymbolIcon Info24}">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock FontSize="14" FontWeight="Medium" Text="About NetPulse" />
+            <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="{Binding ViewModel.AppVersionText, Mode=OneWay}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <TextBlock VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="MIT Open Source • DesignKF" />
+      </ui:CardControl>
+    </StackPanel>
+  </ScrollViewer>
+</Page>
