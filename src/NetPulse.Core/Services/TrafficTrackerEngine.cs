@@ -23,6 +23,7 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
 
     private readonly object _stateLock = new();
     private readonly SemaphoreSlim _quotaEvalGate = new(1, 1);
+    private readonly SemaphoreSlim _flushGate = new(1, 1);
     private readonly Queue<TrafficSample> _samples = new(MaxLiveSamples);
     private readonly Dictionary<string, SessionAppState> _sessionApps = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, ProcessTrafficDelta> _pendingFlush = new(StringComparer.OrdinalIgnoreCase);
@@ -800,43 +801,86 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
 
     public async Task FlushPendingAsync(CancellationToken ct = default)
     {
-        List<ProcessTrafficDelta> batch;
-        lock (_stateLock)
+        await _flushGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            if (_pendingFlush.Count == 0)
+            List<ProcessTrafficDelta> batch;
+            lock (_stateLock)
             {
-                return;
+                if (_pendingFlush.Count == 0)
+                {
+                    return;
+                }
+
+                batch = _pendingFlush.Values.ToList();
+                _pendingFlush.Clear();
             }
 
-            batch = _pendingFlush.Values.ToList();
-            _pendingFlush.Clear();
-        }
+            var nowUtc = DateTime.UtcNow;
+            try
+            {
+                await _repository.RecordTrafficBatchAsync(nowUtc, batch, ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                lock (_stateLock)
+                {
+                    foreach (var delta in batch)
+                    {
+                        if (_pendingFlush.TryGetValue(delta.ExePath, out var existing))
+                        {
+                            _pendingFlush[delta.ExePath] = existing with
+                            {
+                                BytesReceived = existing.BytesReceived + delta.BytesReceived,
+                                BytesSent = existing.BytesSent + delta.BytesSent
+                            };
+                        }
+                        else
+                        {
+                            _pendingFlush[delta.ExePath] = delta;
+                        }
+                    }
+                }
+                throw;
+            }
 
-        var nowUtc = DateTime.UtcNow;
-        await _repository.RecordTrafficBatchAsync(nowUtc, batch, ct).ConfigureAwait(false);
-        await RefreshHistoricalBaselinesAsync(ct).ConfigureAwait(false);
+            await RefreshHistoricalBaselinesAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _flushGate.Release();
+        }
     }
 
     public async Task ClearHistoryAsync(CancellationToken ct = default)
     {
-        lock (_stateLock)
+        await _flushGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            _pendingFlush.Clear();
-            _sessionApps.Clear();
-            _samples.Clear();
-            _sessionReceived = 0;
-            _sessionSent = 0;
-            _peakDownloadBps = 0;
-            _peakUploadBps = 0;
-            _dbTodayReceived = 0;
-            _dbTodaySent = 0;
-            _dbLast30DaysReceived = 0;
-            _dbLast30DaysSent = 0;
-            _dbAllTimeReceived = 0;
-            _dbAllTimeSent = 0;
+            lock (_stateLock)
+            {
+                _pendingFlush.Clear();
+                _sessionApps.Clear();
+                _samples.Clear();
+                _sessionReceived = 0;
+                _sessionSent = 0;
+                _peakDownloadBps = 0;
+                _peakUploadBps = 0;
+                _dbTodayReceived = 0;
+                _dbTodaySent = 0;
+                _dbLast30DaysReceived = 0;
+                _dbLast30DaysSent = 0;
+                _dbAllTimeReceived = 0;
+                _dbAllTimeSent = 0;
+            }
+
+            await _repository.ClearTrafficHistoryAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _flushGate.Release();
         }
 
-        await _repository.ClearTrafficHistoryAsync(ct).ConfigureAwait(false);
         await EvaluateQuotasAsync(ct).ConfigureAwait(false);
         TickUpdated?.Invoke(this, EventArgs.Empty);
     }
@@ -1043,7 +1087,7 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
         if (shouldFlush)
         {
             _lastFlushUtc = nowUtc;
-            await FlushPendingAsync(ct).ConfigureAwait(false);
+            await FlushPendingAsync(CancellationToken.None).ConfigureAwait(false);
         }
 
         _ticksSinceQuotaCheck++;
@@ -1065,7 +1109,7 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
             {
                 try
                 {
-                    await _firewallController.RemoveAppRuleAsync(rule.ExePath, ct).ConfigureAwait(false);
+                    await _firewallController.RemoveAppRuleAsync(rule.ExePath, CancellationToken.None).ConfigureAwait(false);
                 }
                 catch
                 {
@@ -1073,18 +1117,30 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
                 }
             }
 
-            _firewallRules.TryRemove(rule.ExePath, out _);
-            await _repository.DeleteFirewallRuleAsync(rule.ExePath, ct).ConfigureAwait(false);
-            SyncSimulatedBlocks();
+            await _repository.DeleteFirewallRuleAsync(rule.ExePath, CancellationToken.None).ConfigureAwait(false);
 
-            await RaiseAlertAsync(new AlertEvent
+            var expiredAlert = new AlertEvent
             {
                 Category = AlertCategory.TimedBlockExpired,
                 Severity = AlertSeverity.Info,
                 Title = "Temporary Block Expired",
                 Message = $"Timed firewall block for {rule.DisplayName} has expired and access is restored.",
                 ExePath = rule.ExePath
-            }, ct).ConfigureAwait(false);
+            };
+
+            try
+            {
+                await _repository.AddAlertAsync(expiredAlert, CancellationToken.None).ConfigureAwait(false);
+                Interlocked.Increment(ref _unreadAlertsCount);
+            }
+            catch
+            {
+                // Keep running even if alert logging encounters a transient DB issue.
+            }
+
+            _firewallRules.TryRemove(rule.ExePath, out _);
+            SyncSimulatedBlocks();
+            AlertRaised?.Invoke(this, expiredAlert);
         }
     }
 

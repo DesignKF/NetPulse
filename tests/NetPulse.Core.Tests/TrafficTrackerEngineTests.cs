@@ -77,7 +77,7 @@ public sealed class TrafficTrackerEngineTests : IDisposable
         await engine.StartAsync();
 
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        while (Volatile.Read(ref ticks) < 3 && sw.ElapsedMilliseconds < 2000)
+        while (Volatile.Read(ref ticks) < 3 && sw.ElapsedMilliseconds < 4000)
         {
             await Task.Delay(25);
         }

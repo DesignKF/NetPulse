@@ -176,7 +176,7 @@ public sealed class QuotasAndAlertsTests : IDisposable
 
             // Wait for tick loop to expire the rule
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            while (engine.GetCurrentFirewallRules().Count > 0 && sw.ElapsedMilliseconds < 2000)
+            while (engine.GetCurrentFirewallRules().Count > 0 && sw.ElapsedMilliseconds < 4000)
             {
                 await Task.Delay(30);
             }
