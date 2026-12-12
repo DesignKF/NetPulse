@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using NetPulse.App.Services;
 using NetPulse.Core.Models;
 using NetPulse.Core.Services;
 
@@ -13,12 +15,18 @@ public sealed class UsageBarChart : FrameworkElement
         nameof(Buckets),
         typeof(IReadOnlyList<UsageBucket>),
         typeof(UsageBarChart),
-        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+        new FrameworkPropertyMetadata(null, OnBucketsChanged));
 
     private static readonly Color DownloadColor = Color.FromRgb(56, 189, 248);  // #38BDF8
     private static readonly Color UploadColor = Color.FromRgb(167, 139, 250);   // #A78BFA
 
+    private const double RevealDurationSeconds = 0.42;
+    private const double StaggerShare = 0.285;
+
     private Point? _mousePos;
+    private long _animationStartTicks;
+    private double _revealProgress = 1.0;
+    private bool _isRenderingHooked;
 
     public IReadOnlyList<UsageBucket>? Buckets
     {
@@ -30,6 +38,94 @@ public sealed class UsageBarChart : FrameworkElement
     {
         ClipToBounds = true;
         SnapsToDevicePixels = true;
+
+        Unloaded += (_, _) =>
+        {
+            _revealProgress = 1.0;
+            DetachRendering();
+        };
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible)
+            {
+                _revealProgress = 1.0;
+                DetachRendering();
+            }
+        };
+    }
+
+    private static void OnBucketsChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not UsageBarChart chart)
+        {
+            return;
+        }
+
+        if (FluentMotion.ShouldAnimate &&
+            chart.IsVisible &&
+            chart.IsLoaded &&
+            e.NewValue is IReadOnlyList<UsageBucket> { Count: > 0 })
+        {
+            chart._revealProgress = 0.0;
+            chart._animationStartTicks = Stopwatch.GetTimestamp();
+            chart.AttachRendering();
+        }
+        else
+        {
+            chart._revealProgress = 1.0;
+            chart.DetachRendering();
+        }
+
+        chart.InvalidateVisual();
+    }
+
+    private void AttachRendering()
+    {
+        if (_isRenderingHooked)
+        {
+            return;
+        }
+        _isRenderingHooked = true;
+        CompositionTarget.Rendering += OnCompositionRendering;
+    }
+
+    private void DetachRendering()
+    {
+        if (!_isRenderingHooked)
+        {
+            return;
+        }
+        _isRenderingHooked = false;
+        CompositionTarget.Rendering -= OnCompositionRendering;
+    }
+
+    private void OnCompositionRendering(object? sender, EventArgs e)
+    {
+        if (!FluentMotion.ShouldAnimate || !IsVisible || !IsLoaded)
+        {
+            _revealProgress = 1.0;
+            DetachRendering();
+            InvalidateVisual();
+            return;
+        }
+
+        double elapsed = Stopwatch.GetElapsedTime(_animationStartTicks).TotalSeconds;
+        _revealProgress = Math.Clamp(elapsed / RevealDurationSeconds, 0.0, 1.0);
+        if (_revealProgress >= 1.0)
+        {
+            _revealProgress = 1.0;
+            DetachRendering();
+        }
+
+        InvalidateVisual();
+    }
+
+    private static double EaseOutBack(double t)
+    {
+        const double c1 = 1.15;
+        const double c3 = c1 + 1.0;
+        double u = t - 1.0;
+        return 1.0 + c3 * u * u * u + c1 * u * u;
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -142,24 +238,41 @@ public sealed class UsageBarChart : FrameworkElement
                 dc.DrawRoundedRectangle(hoverHighlight, null, new Rect(slotX + 1, plotRect.Top, Math.Max(2, slotWidth - 2), plotRect.Height), 4, 4);
             }
 
-            double dlH = (b.BytesReceived / maxY) * plotRect.Height;
-            double ulH = (b.BytesSent / maxY) * plotRect.Height;
-
-            if (dlH > 0.5)
+            double barFactor = 1.0;
+            if (_revealProgress < 1.0)
             {
-                double topY = plotRect.Bottom - dlH;
-                dc.DrawRoundedRectangle(
-                    dlBrush,
-                    null,
-                    new Rect(barX, topY, barWidth, dlH),
-                    ulH > 0.5 ? 0 : 4,
-                    ulH > 0.5 ? 0 : 4);
+                double start = buckets.Count > 1 ? ((double)i / (buckets.Count - 1)) * StaggerShare : 0.0;
+                double span = Math.Max(0.2, 1.0 - StaggerShare);
+                double localT = Math.Clamp((_revealProgress - start) / span, 0.0, 1.0);
+                barFactor = Math.Max(0.0, EaseOutBack(localT));
             }
 
-            if (ulH > 0.5)
+            double dlH = (b.BytesReceived / maxY) * plotRect.Height * barFactor;
+            double ulH = (b.BytesSent / maxY) * plotRect.Height * barFactor;
+
+            dc.PushClip(new RectangleGeometry(plotRect));
+            try
             {
-                double topY = plotRect.Bottom - dlH - ulH;
-                dc.DrawRoundedRectangle(ulBrush, null, new Rect(barX, topY, barWidth, ulH), 4, 4);
+                if (dlH > 0.5)
+                {
+                    double topY = plotRect.Bottom - dlH;
+                    dc.DrawRoundedRectangle(
+                        dlBrush,
+                        null,
+                        new Rect(barX, topY, barWidth, dlH),
+                        ulH > 0.5 ? 0 : 4,
+                        ulH > 0.5 ? 0 : 4);
+                }
+
+                if (ulH > 0.5)
+                {
+                    double topY = plotRect.Bottom - dlH - ulH;
+                    dc.DrawRoundedRectangle(ulBrush, null, new Rect(barX, topY, barWidth, ulH), 4, 4);
+                }
+            }
+            finally
+            {
+                dc.Pop();
             }
 
             if (i % labelStep == 0 || i == buckets.Count - 1)

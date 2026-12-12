@@ -5,6 +5,7 @@
   xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
   xmlns:local="clr-namespace:NetPulse.App.Views.Pages"
   xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+  xmlns:services="clr-namespace:NetPulse.App.Services"
   xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
   Title="Quotas &amp; Alerts"
   d:DataContext="{d:DesignInstance local:AlertsPage, IsDesignTimeCreatable=False}"
@@ -58,6 +59,7 @@
                 <Border
                   Margin="0,0,0,8"
                   Padding="12,10"
+                  services:FluentMotion.EnableRowGlide="True"
                   Background="{DynamicResource SubtleFillColorSecondaryBrush}"
                   CornerRadius="6"
                 >
@@ -196,6 +198,7 @@
                 <Border
                   Margin="0,0,0,8"
                   Padding="12,10"
+                  services:FluentMotion.EnableRowGlide="True"
                   Background="{DynamicResource SubtleFillColorSecondaryBrush}"
                   CornerRadius="6"
                 >
@@ -225,7 +228,7 @@
                         <TextBlock FontSize="12" FontWeight="SemiBold" Text="{Binding UsageSummaryText}" />
                         <TextBlock HorizontalAlignment="Right" FontSize="12" FontWeight="SemiBold" Text="{Binding PercentText}" />
                       </Grid>
-                      <ProgressBar Height="6" Maximum="100" Value="{Binding ProgressValue, Mode=OneWay}">
+                      <ProgressBar Height="6" services:FluentMotion.SmoothValue="{Binding ProgressValue, Mode=OneWay}" Maximum="100">
                         <ProgressBar.Style>
                           <Style BasedOn="{StaticResource {x:Type ProgressBar}}" TargetType="ProgressBar">
                             <Setter Property="Foreground" Value="{StaticResource DownloadBrush}" />
@@ -305,6 +308,7 @@
                 <Border
                   Margin="0,0,0,6"
                   Padding="12,8"
+                  services:FluentMotion.EnableRowGlide="True"
                   Background="{DynamicResource SubtleFillColorSecondaryBrush}"
                   CornerRadius="6"
                 >

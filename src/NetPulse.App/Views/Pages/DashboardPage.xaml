@@ -6,6 +6,7 @@
   xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
   xmlns:local="clr-namespace:NetPulse.App.Views.Pages"
   xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+  xmlns:services="clr-namespace:NetPulse.App.Services"
   xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
   Title="Dashboard"
   d:DataContext="{d:DesignInstance local:DashboardPage, IsDesignTimeCreatable=False}"
@@ -69,7 +70,7 @@
         </Grid.ColumnDefinitions>
 
         <!-- Card 1: Live Download -->
-        <Border Grid.Column="0" Style="{StaticResource FluentCardStyle}">
+        <Border Grid.Column="0" Style="{StaticResource FluentInteractiveCardStyle}">
           <Grid>
             <Grid.RowDefinitions>
               <RowDefinition Height="Auto" />
@@ -113,7 +114,7 @@
         </Border>
 
         <!-- Card 2: Live Upload -->
-        <Border Grid.Column="2" Style="{StaticResource FluentCardStyle}">
+        <Border Grid.Column="2" Style="{StaticResource FluentInteractiveCardStyle}">
           <Grid>
             <Grid.RowDefinitions>
               <RowDefinition Height="Auto" />
@@ -157,7 +158,7 @@
         </Border>
 
         <!-- Card 3: Today & Historical Usage -->
-        <Border Grid.Column="4" Style="{StaticResource FluentCardStyle}">
+        <Border Grid.Column="4" Style="{StaticResource FluentInteractiveCardStyle}">
           <Grid>
             <Grid.RowDefinitions>
               <RowDefinition Height="Auto" />
@@ -200,7 +201,7 @@
         </Border>
 
         <!-- Card 4: 30-Day Total & Rules -->
-        <Border Grid.Column="6" Style="{StaticResource FluentCardStyle}">
+        <Border Grid.Column="6" Style="{StaticResource FluentInteractiveCardStyle}">
           <Grid>
             <Grid.RowDefinitions>
               <RowDefinition Height="Auto" />
@@ -381,6 +382,7 @@
                   <Border
                     Margin="0,0,0,8"
                     Padding="10,8"
+                    services:FluentMotion.EnableRowGlide="True"
                     Background="{DynamicResource SubtleFillColorSecondaryBrush}"
                     CornerRadius="6"
                   >
@@ -411,8 +413,8 @@
                         <ProgressBar
                           Height="4"
                           Margin="0,5,0,0"
+                          services:FluentMotion.SmoothValue="{Binding UsageSharePercent, Mode=OneWay}"
                           Maximum="100"
-                          Value="{Binding UsageSharePercent, Mode=OneWay}"
                         />
                       </StackPanel>
 

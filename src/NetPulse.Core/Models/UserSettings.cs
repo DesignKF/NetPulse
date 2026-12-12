@@ -19,6 +19,7 @@ public sealed class UserSettings
     public SpeedDisplayUnit SpeedUnit { get; set; } = SpeedDisplayUnit.BytesPerSecond;
     public bool StartWithWindows { get; set; }
     public bool MinimizeToTray { get; set; } = true;
+    public bool EnableAnimations { get; set; } = true;
     public bool ExcludeLoopbackTraffic { get; set; } = true;
     public bool ResolveHostnames { get; set; } = true;
     public bool DemoMode { get; set; }

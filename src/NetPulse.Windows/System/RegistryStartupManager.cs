@@ -1,5 +1,9 @@
+using System.Diagnostics;
+using System.Security.Principal;
+using System.Text;
 using Microsoft.Win32;
 using NetPulse.Core.Interfaces;
+using NetPulse.Core.Services;
 
 namespace NetPulse.Windows.System;
 
@@ -7,8 +11,113 @@ public sealed class RegistryStartupManager : IStartupManager
 {
     private const string RunKeyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
     private const string AppValueName = "NetPulse";
+    private const string ScheduledTaskName = "NetPulseAutoStart";
 
     public bool IsEnabled()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        if (QueryScheduledTaskExists())
+        {
+            return true;
+        }
+
+        return HasLegacyRegistryRunEntry();
+    }
+
+    public void SetEnabled(bool enabled, string executablePath)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        if (enabled)
+        {
+            if (string.IsNullOrWhiteSpace(executablePath))
+            {
+                throw new ArgumentException("Executable path is required to enable Windows startup.", nameof(executablePath));
+            }
+
+            if (ElevationHelper.IsAdministrator())
+            {
+                RegisterElevatedScheduledTask(executablePath);
+                RemoveLegacyRegistryRunEntry();
+            }
+            else
+            {
+                SetLegacyRegistryRunEntry(executablePath);
+            }
+        }
+        else
+        {
+            DeleteScheduledTask();
+            RemoveLegacyRegistryRunEntry();
+        }
+    }
+
+    private static bool QueryScheduledTaskExists()
+    {
+        var (exitCode, _) = RunSchtasks($"/Query /TN \"{ScheduledTaskName}\"", timeoutMs: 3000);
+        return exitCode == 0;
+    }
+
+    private static void RegisterElevatedScheduledTask(string executablePath)
+    {
+        var userSid = GetCurrentUserSid();
+        var xml = StartupTaskXmlBuilder.BuildLogonTaskXml(executablePath, userSid);
+        var tempXmlPath = Path.Combine(Path.GetTempPath(), $"netpulse-task-{Guid.NewGuid():N}.xml");
+
+        try
+        {
+            File.WriteAllText(tempXmlPath, xml, Encoding.Unicode);
+            var (exitCode, stderr) = RunSchtasks($"/Create /TN \"{ScheduledTaskName}\" /XML \"{tempXmlPath}\" /F", timeoutMs: 10000);
+            if (exitCode != 0)
+            {
+                throw new InvalidOperationException(
+                    string.IsNullOrWhiteSpace(stderr)
+                        ? $"Failed to register elevated startup task (exit code {exitCode})."
+                        : stderr.Trim());
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(tempXmlPath))
+                {
+                    File.Delete(tempXmlPath);
+                }
+            }
+            catch
+            {
+                // Ignore temporary file cleanup failures.
+            }
+        }
+    }
+
+    private static void DeleteScheduledTask()
+    {
+        _ = RunSchtasks($"/Delete /TN \"{ScheduledTaskName}\" /F", timeoutMs: 5000);
+    }
+
+    private static string? GetCurrentUserSid()
+    {
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            return identity.User?.Value;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool HasLegacyRegistryRunEntry()
     {
         try
         {
@@ -21,23 +130,60 @@ public sealed class RegistryStartupManager : IStartupManager
         }
     }
 
-    public void SetEnabled(bool enabled, string executablePath)
+    private static void SetLegacyRegistryRunEntry(string executablePath)
     {
         using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true)
             ?? Registry.CurrentUser.CreateSubKey(RunKeyPath, writable: true);
+        key?.SetValue(AppValueName, $"\"{executablePath}\"", RegistryValueKind.String);
+    }
 
-        if (key is null)
+    private static void RemoveLegacyRegistryRunEntry()
+    {
+        try
         {
-            return;
+            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true);
+            key?.DeleteValue(AppValueName, throwOnMissingValue: false);
         }
+        catch
+        {
+            // Ignore cleanup failure.
+        }
+    }
 
-        if (enabled)
+    private static (int ExitCode, string StdErr) RunSchtasks(string arguments, int timeoutMs)
+    {
+        try
         {
-            key.SetValue(AppValueName, $"\"{executablePath}\"", RegistryValueKind.String);
+            using var process = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = "schtasks.exe",
+                    Arguments = arguments,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                }
+            };
+
+            process.Start();
+            var stderrTask = process.StandardError.ReadToEndAsync();
+            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+
+            if (!process.WaitForExit(timeoutMs))
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                return (-1, "schtasks.exe timed out.");
+            }
+
+            _ = stdoutTask.GetAwaiter().GetResult();
+            var stderr = stderrTask.GetAwaiter().GetResult();
+            return (process.ExitCode, stderr);
         }
-        else
+        catch (Exception ex)
         {
-            key.DeleteValue(AppValueName, throwOnMissingValue: false);
+            return (-1, ex.Message);
         }
     }
 }

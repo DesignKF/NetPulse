@@ -11,11 +11,15 @@
 
 ## Features
 
-- **Windows 11 Fluent UI (`Mica` Backdrop & Adaptive Themes)**
+- **Windows 11 Fluent UI (`Mica` Backdrop, Adaptive Themes, & Smooth Spring Motion)**
   - Native Windows 11 styling built with **WPF-UI 4**, rounded corners, crisp Fluent Symbol icons, and **Light / Dark / Follow Windows 11** theme support.
+  - Subtle springy Fluent motion across page transitions, KPI card hover lifts, row glides, ProgressBar animations, banner reveals, and organic chart scaling (with a toggle in **Settings**).
   - System tray mini-monitor showing live Download/Upload rates, Panic Lockdown toggle, quick update check, and optional **Minimize to Tray**.
+- **Automatic Administrator Launch & Elevated Logon Startup**
+  - Requests Administrator privileges automatically from launch (`requireAdministrator`) so kernel ETW tracking, Windows Defender Firewall blocking/lockdown, and QoS throttling work immediately out of the box.
+  - Enabling **Start Automatically with Windows (Elevated)** registers a `HighestAvailable` Windows Task Scheduler logon task (`NetPulseAutoStart`) so NetPulse launches elevated at sign-in without UAC prompts.
 - **Real-Time Traffic Dashboard & Smooth Live Graphs**
-  - Custom hardware-accelerated smooth area curves (`1m`, `5m`, `15m` windows) with interactive hover crosshairs and per-second throughput tooltips.
+  - Custom hardware-accelerated smooth area curves (`1m`, `5m`, `15m` windows) with spring-smoothed Y-axis scaling, live endpoint glow dots, interactive hover crosshairs, and per-second throughput tooltips.
   - KPI overview cards for **Live Download / Upload & Peak**, **Today's Usage**, **30-Day & All-Time Totals**, **Active Apps**, **Blocked Apps**, **Alerts**, **Quotas**, and **Throttled Apps**.
 - **Long-Term Multi-Granularity Usage Tracking (SQLite WAL)**
   - Tracks bandwidth continuously across sessions, days, months, and years in `%LocalAppData%\NetPulse\netpulse.db`.
@@ -33,7 +37,7 @@
 - **Live Connections & Remote Host Inspector**
   - Real-time IPv4/IPv6 TCP and UDP socket table (`GetExtendedTcpTable` / `GetExtendedUdpTable`) showing PID, protocol, local/remote endpoints, TCP state pills, and cached reverse DNS hostnames.
 - **Automatic In-App Update Checker & Self-Updater**
-  - Checks GitHub Releases on startup or on demand in **Settings**, verifies downloaded binaries against `.sha256` checksums, safely swaps the running executable via an atomic PowerShell updater helper, and restarts NetPulse automatically (preserving elevation when elevated).
+  - Checks GitHub Releases on startup or on demand in **Settings**, verifies downloaded binaries against `.sha256` checksums, safely swaps the running executable via an atomic PowerShell updater helper, and restarts NetPulse automatically with elevation preserved.
 
 ---
 
@@ -41,10 +45,10 @@
 
 | Project | Target | Purpose |
 | --- | --- | --- |
-| [`NetPulse.Core`](src/NetPulse.Core) | `net8.0` | Domain models, `TrafficTrackerEngine`, `SqliteTrafficRepository`, quotas, alerts, Ask-to-Connect, `GitHubUpdateService`, `UpdateScriptBuilder`, `SimulatedNetworkMonitor` |
-| [`NetPulse.Windows`](src/NetPulse.Windows) | `net8.0-windows` | Kernel ETW monitor (`TraceEvent` `NetworkTCPIP`), non-admin NIC fallback, `iphlpapi.dll` socket inspector, Windows Firewall COM controller & Lockdown, Windows QoS throttling, `WindowsUpdateApplier`, startup registry manager |
-| [`NetPulse.App`](src/NetPulse.App) | `net8.0-windows` (WPF) | Windows 11 Fluent UI shell (`FluentWindow`, `NavigationView`, `NotifyIcon`), custom charts, `AlertsPage`, `FirewallPage`, `DashboardPage`, `ApplicationsPage`, `ConnectionsPage`, `HistoryPage`, `SettingsPage` |
-| [`NetPulse.Core.Tests`](tests/NetPulse.Core.Tests) | `net8.0` | xUnit test suite covering SQLite storage, quotas/alerts, timed blocks, Ask-to-Connect, lockdown, throttling, updater SHA-256 verification, and exports |
+| [`NetPulse.Core`](src/NetPulse.Core) | `net8.0` | Domain models, `TrafficTrackerEngine`, `SqliteTrafficRepository`, quotas, alerts, Ask-to-Connect, `GitHubUpdateService`, `UpdateScriptBuilder`, `StartupTaskXmlBuilder`, `SimulatedNetworkMonitor` |
+| [`NetPulse.Windows`](src/NetPulse.Windows) | `net8.0-windows` | Kernel ETW monitor (`TraceEvent` `NetworkTCPIP`), non-admin NIC fallback, `iphlpapi.dll` socket inspector, Windows Firewall COM controller & Lockdown, Windows QoS throttling, `WindowsUpdateApplier`, Task Scheduler elevated startup manager |
+| [`NetPulse.App`](src/NetPulse.App) | `net8.0-windows` (WPF) | Windows 11 Fluent UI shell (`FluentWindow`, `NavigationView`, `NotifyIcon`), `FluentMotion` spring transition engine, custom charts, `AlertsPage`, `FirewallPage`, `DashboardPage`, `ApplicationsPage`, `ConnectionsPage`, `HistoryPage`, `SettingsPage` |
+| [`NetPulse.Core.Tests`](tests/NetPulse.Core.Tests) | `net8.0` | xUnit test suite covering SQLite storage, quotas/alerts, timed blocks, Ask-to-Connect, lockdown, throttling, updater SHA-256 verification, startup task XML, and exports |
 
 ---
 
@@ -53,7 +57,7 @@
 ### Download & Automatic Updates
 
 1. Download **`NetPulse-win-x64.exe`** from [GitHub Releases](https://github.com/DesignKF/NetPulse/releases) (or from the latest [CI Build artifact](https://github.com/DesignKF/NetPulse/actions/workflows/ci.yml)).
-2. Run `NetPulse-win-x64.exe` (or `NetPulse.exe`) on Windows 11 / Windows 10 (x64).
+2. Run `NetPulse-win-x64.exe` (or `NetPulse.exe`) on Windows 11 / Windows 10 (x64) — NetPulse automatically elevates at startup so ETW, Firewall, and QoS controls are ready immediately.
 3. Whenever a new GitHub Release tag (`v*.*.*`) is published via `.github/workflows/release.yml`, NetPulse notifies you automatically and lets you **Update & Restart Now** in one click without manually visiting GitHub.
 
 ### Publishing a New Release
@@ -61,8 +65,8 @@
 Tag and push a release version (or run the **Release NetPulse** workflow manually from GitHub Actions):
 
 ```bash
-git tag v1.1.0
-git push origin v1.1.0
+git tag v1.2.0
+git push origin v1.2.0
 ```
 
 ### Build from Source (Windows 10 / 11 with .NET 8 SDK)

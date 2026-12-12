@@ -125,31 +125,31 @@
         <ColumnDefinition Width="1.5*" />
       </Grid.ColumnDefinitions>
 
-      <Border Grid.Column="0" Style="{StaticResource FluentCardStyle}" Padding="12,10">
+      <Border Grid.Column="0" Style="{StaticResource FluentInteractiveCardStyle}" Padding="12,10">
         <StackPanel>
           <TextBlock FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Blocked Apps" />
           <TextBlock Margin="0,4,0,0" FontSize="20" FontWeight="Bold" Foreground="{StaticResource BlockedBrush}" Text="{Binding ViewModel.BlockedCount, Mode=OneWay}" />
         </StackPanel>
       </Border>
-      <Border Grid.Column="2" Style="{StaticResource FluentCardStyle}" Padding="12,10">
+      <Border Grid.Column="2" Style="{StaticResource FluentInteractiveCardStyle}" Padding="12,10">
         <StackPanel>
           <TextBlock FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Outbound" />
           <TextBlock Margin="0,4,0,0" FontSize="20" FontWeight="Bold" Text="{Binding ViewModel.OutboundBlockedCount, Mode=OneWay}" />
         </StackPanel>
       </Border>
-      <Border Grid.Column="4" Style="{StaticResource FluentCardStyle}" Padding="12,10">
+      <Border Grid.Column="4" Style="{StaticResource FluentInteractiveCardStyle}" Padding="12,10">
         <StackPanel>
           <TextBlock FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Inbound" />
           <TextBlock Margin="0,4,0,0" FontSize="20" FontWeight="Bold" Text="{Binding ViewModel.InboundBlockedCount, Mode=OneWay}" />
         </StackPanel>
       </Border>
-      <Border Grid.Column="6" Style="{StaticResource FluentCardStyle}" Padding="12,10">
+      <Border Grid.Column="6" Style="{StaticResource FluentInteractiveCardStyle}" Padding="12,10">
         <StackPanel>
           <TextBlock FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Throttled" />
           <TextBlock Margin="0,4,0,0" FontSize="20" FontWeight="Bold" Foreground="{StaticResource WarningAccentBrush}" Text="{Binding ViewModel.ThrottledCount, Mode=OneWay}" />
         </StackPanel>
       </Border>
-      <Border Grid.Column="8" Style="{StaticResource FluentCardStyle}" Padding="12,10">
+      <Border Grid.Column="8" Style="{StaticResource FluentInteractiveCardStyle}" Padding="12,10">
         <StackPanel>
           <TextBlock FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Firewall Engine" />
           <TextBlock Margin="0,6,0,0" FontSize="14" FontWeight="SemiBold" Text="{Binding ViewModel.FirewallStatusText, Mode=OneWay}" TextTrimming="CharacterEllipsis" />

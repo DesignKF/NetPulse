@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using NetPulse.App.Services;
 using NetPulse.Core.Models;
 using NetPulse.Core.Services;
 
@@ -13,7 +14,7 @@ public sealed class LiveTrafficGraph : FrameworkElement
         nameof(Samples),
         typeof(IReadOnlyList<TrafficSample>),
         typeof(LiveTrafficGraph),
-        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+        new FrameworkPropertyMetadata(null, OnDataPropertyChanged));
 
     public static readonly DependencyProperty SpeedUnitProperty = DependencyProperty.Register(
         nameof(SpeedUnit),
@@ -25,13 +26,13 @@ public sealed class LiveTrafficGraph : FrameworkElement
         nameof(ShowDownload),
         typeof(bool),
         typeof(LiveTrafficGraph),
-        new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
+        new FrameworkPropertyMetadata(true, OnDataPropertyChanged));
 
     public static readonly DependencyProperty ShowUploadProperty = DependencyProperty.Register(
         nameof(ShowUpload),
         typeof(bool),
         typeof(LiveTrafficGraph),
-        new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
+        new FrameworkPropertyMetadata(true, OnDataPropertyChanged));
 
     public static readonly DependencyProperty MaxPointsProperty = DependencyProperty.Register(
         nameof(MaxPoints),
@@ -43,6 +44,12 @@ public sealed class LiveTrafficGraph : FrameworkElement
     private static readonly Color UploadColor = Color.FromRgb(167, 139, 250);   // #A78BFA
 
     private Point? _mousePos;
+    private double _animatedMaxY = 1024.0;
+    private double _targetMaxY = 1024.0;
+    private double _maxYVelocity;
+    private bool _hasInitializedScale;
+    private TimeSpan? _lastRenderTime;
+    private bool _isRenderingHooked;
 
     public IReadOnlyList<TrafficSample>? Samples
     {
@@ -78,6 +85,132 @@ public sealed class LiveTrafficGraph : FrameworkElement
     {
         ClipToBounds = true;
         SnapsToDevicePixels = true;
+
+        Unloaded += (_, _) => DetachRendering();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible)
+            {
+                DetachRendering();
+            }
+            else if (_hasInitializedScale && !IsScaleSettled() && FluentMotion.ShouldAnimate)
+            {
+                AttachRendering();
+            }
+        };
+    }
+
+    private static void OnDataPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is LiveTrafficGraph graph)
+        {
+            graph.UpdateTargetScale();
+            graph.InvalidateVisual();
+        }
+    }
+
+    private void UpdateTargetScale()
+    {
+        var samples = Samples ?? Array.Empty<TrafficSample>();
+        long rawMax = 0;
+        foreach (var s in samples)
+        {
+            if (ShowDownload && s.DownloadBytesPerSec > rawMax) rawMax = s.DownloadBytesPerSec;
+            if (ShowUpload && s.UploadBytesPerSec > rawMax) rawMax = s.UploadBytesPerSec;
+        }
+
+        double ceiling = ComputeNiceCeiling(Math.Max(rawMax, 1024));
+        if (!_hasInitializedScale)
+        {
+            _animatedMaxY = ceiling;
+            _targetMaxY = ceiling;
+            _maxYVelocity = 0;
+            _hasInitializedScale = true;
+            return;
+        }
+
+        _targetMaxY = ceiling;
+
+        if (!FluentMotion.ShouldAnimate || !IsVisible || !IsLoaded)
+        {
+            _animatedMaxY = ceiling;
+            _maxYVelocity = 0;
+            DetachRendering();
+            return;
+        }
+
+        if (!IsScaleSettled())
+        {
+            AttachRendering();
+        }
+    }
+
+    private bool IsScaleSettled()
+    {
+        double tolY = Math.Max(4.0, _targetMaxY * 0.002);
+        double tolV = Math.Max(4.0, _targetMaxY * 0.01);
+        return Math.Abs(_targetMaxY - _animatedMaxY) <= tolY && Math.Abs(_maxYVelocity) <= tolV;
+    }
+
+    private void AttachRendering()
+    {
+        if (_isRenderingHooked)
+        {
+            return;
+        }
+        _isRenderingHooked = true;
+        _lastRenderTime = null;
+        CompositionTarget.Rendering += OnCompositionRendering;
+    }
+
+    private void DetachRendering()
+    {
+        if (!_isRenderingHooked)
+        {
+            return;
+        }
+        _isRenderingHooked = false;
+        _lastRenderTime = null;
+        CompositionTarget.Rendering -= OnCompositionRendering;
+    }
+
+    private void OnCompositionRendering(object? sender, EventArgs e)
+    {
+        if (!FluentMotion.ShouldAnimate || !IsVisible || !IsLoaded)
+        {
+            _animatedMaxY = _targetMaxY;
+            _maxYVelocity = 0;
+            DetachRendering();
+            InvalidateVisual();
+            return;
+        }
+
+        double dt = 1.0 / 60.0;
+        if (e is RenderingEventArgs rea)
+        {
+            if (_lastRenderTime is null)
+            {
+                _lastRenderTime = rea.RenderingTime;
+                return;
+            }
+            dt = Math.Clamp((rea.RenderingTime - _lastRenderTime.Value).TotalSeconds, 0.001, 0.05);
+            _lastRenderTime = rea.RenderingTime;
+        }
+
+        // Gentle slightly underdamped spring for smooth organic Y-axis scaling
+        double displacement = _animatedMaxY - _targetMaxY;
+        double accel = (-140.0 * displacement) - (18.0 * _maxYVelocity);
+        _maxYVelocity += accel * dt;
+        _animatedMaxY = Math.Max(1024.0, _animatedMaxY + _maxYVelocity * dt);
+
+        if (IsScaleSettled())
+        {
+            _animatedMaxY = _targetMaxY;
+            _maxYVelocity = 0;
+            DetachRendering();
+        }
+
+        InvalidateVisual();
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -128,14 +261,21 @@ public sealed class LiveTrafficGraph : FrameworkElement
         var samples = Samples ?? Array.Empty<TrafficSample>();
         int capacity = Math.Max(10, MaxPoints);
 
-        // Compute Y scale
-        long rawMax = 0;
-        foreach (var s in samples)
+        // Compute Y scale (use spring-smoothed Y ceiling when initialized)
+        if (!_hasInitializedScale)
         {
-            if (ShowDownload && s.DownloadBytesPerSec > rawMax) rawMax = s.DownloadBytesPerSec;
-            if (ShowUpload && s.UploadBytesPerSec > rawMax) rawMax = s.UploadBytesPerSec;
+            long rawMax = 0;
+            foreach (var s in samples)
+            {
+                if (ShowDownload && s.DownloadBytesPerSec > rawMax) rawMax = s.DownloadBytesPerSec;
+                if (ShowUpload && s.UploadBytesPerSec > rawMax) rawMax = s.UploadBytesPerSec;
+            }
+            double initial = ComputeNiceCeiling(Math.Max(rawMax, 1024));
+            _animatedMaxY = initial;
+            _targetMaxY = initial;
+            _hasInitializedScale = true;
         }
-        double maxY = ComputeNiceCeiling(Math.Max(rawMax, 1024));
+        double maxY = Math.Max(1024.0, _animatedMaxY);
 
         var typeface = new Typeface("Segoe UI");
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
@@ -204,17 +344,25 @@ public sealed class LiveTrafficGraph : FrameworkElement
         DrawTimeLabel(dc, "Now", plotRect.Right, plotRect.Bottom + 6, typeface, secondaryTextBrush, dpi, alignRight: true);
 
         // Draw series inside plot clip
-        dc.PushClip(new RectangleGeometry(new Rect(plotRect.Left - 2, plotRect.Top - 4, plotRect.Width + 4, plotRect.Height + 6)));
+        dc.PushClip(new RectangleGeometry(new Rect(plotRect.Left - 2, plotRect.Top - 6, plotRect.Width + 10, plotRect.Height + 10)));
         try
         {
             if (ShowDownload && dlPoints.Count >= 1)
             {
                 DrawSeries(dc, dlPoints, plotRect.Bottom, DownloadColor);
+                if (dlPoints.Count >= 2)
+                {
+                    DrawEndpointDot(dc, dlPoints[^1], DownloadColor);
+                }
             }
 
             if (ShowUpload && ulPoints.Count >= 1)
             {
                 DrawSeries(dc, ulPoints, plotRect.Bottom, UploadColor);
+                if (ulPoints.Count >= 2)
+                {
+                    DrawEndpointDot(dc, ulPoints[^1], UploadColor);
+                }
             }
         }
         finally
@@ -258,6 +406,17 @@ public sealed class LiveTrafficGraph : FrameworkElement
 
             DrawTooltip(dc, plotRect, hx, mp.Y, hoveredSample, typeface, primaryTextBrush, secondaryTextBrush, dpi);
         }
+    }
+
+    private static void DrawEndpointDot(DrawingContext dc, Point center, Color color)
+    {
+        var halo = new SolidColorBrush(Color.FromArgb(55, color.R, color.G, color.B));
+        var solid = new SolidColorBrush(color);
+        halo.Freeze();
+        solid.Freeze();
+
+        dc.DrawEllipse(halo, null, center, 5.5, 5.5);
+        dc.DrawEllipse(solid, null, center, 3.0, 3.0);
     }
 
     private static void DrawSeries(DrawingContext dc, List<Point> points, double baselineY, Color color)

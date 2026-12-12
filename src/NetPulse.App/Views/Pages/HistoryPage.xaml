@@ -6,6 +6,7 @@
   xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
   xmlns:local="clr-namespace:NetPulse.App.Views.Pages"
   xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+  xmlns:services="clr-namespace:NetPulse.App.Services"
   xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
   Title="History"
   d:DataContext="{d:DesignInstance local:HistoryPage, IsDesignTimeCreatable=False}"
@@ -93,25 +94,25 @@
           <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <Border Grid.Column="0" Style="{StaticResource FluentCardStyle}">
+        <Border Grid.Column="0" Style="{StaticResource FluentInteractiveCardStyle}">
           <StackPanel>
             <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Period Downloaded" />
             <TextBlock Margin="0,6,0,0" FontSize="22" FontWeight="Bold" Foreground="{StaticResource DownloadBrush}" Text="{Binding ViewModel.PeriodDownloadedText, Mode=OneWay}" />
           </StackPanel>
         </Border>
-        <Border Grid.Column="2" Style="{StaticResource FluentCardStyle}">
+        <Border Grid.Column="2" Style="{StaticResource FluentInteractiveCardStyle}">
           <StackPanel>
             <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Period Uploaded" />
             <TextBlock Margin="0,6,0,0" FontSize="22" FontWeight="Bold" Foreground="{StaticResource UploadBrush}" Text="{Binding ViewModel.PeriodUploadedText, Mode=OneWay}" />
           </StackPanel>
         </Border>
-        <Border Grid.Column="4" Style="{StaticResource FluentCardStyle}">
+        <Border Grid.Column="4" Style="{StaticResource FluentInteractiveCardStyle}">
           <StackPanel>
             <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Combined Total" />
             <TextBlock Margin="0,6,0,0" FontSize="22" FontWeight="Bold" Text="{Binding ViewModel.PeriodTotalText, Mode=OneWay}" />
           </StackPanel>
         </Border>
-        <Border Grid.Column="6" Style="{StaticResource FluentCardStyle}">
+        <Border Grid.Column="6" Style="{StaticResource FluentInteractiveCardStyle}">
           <StackPanel>
             <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Peak Period" />
             <TextBlock Margin="0,6,0,0" FontSize="17" FontWeight="SemiBold" Text="{Binding ViewModel.PeakBucketText, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
@@ -153,6 +154,7 @@
                 <Border
                   Margin="0,0,0,8"
                   Padding="10,8"
+                  services:FluentMotion.EnableRowGlide="True"
                   Background="{DynamicResource SubtleFillColorSecondaryBrush}"
                   CornerRadius="6"
                 >
@@ -168,7 +170,7 @@
                     <Image Width="22" Height="22" HorizontalAlignment="Left" VerticalAlignment="Center" Source="{Binding Icon}" />
                     <StackPanel Grid.Column="1" Margin="0,0,12,0" VerticalAlignment="Center">
                       <TextBlock FontSize="13" FontWeight="SemiBold" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
-                      <ProgressBar Height="4" Margin="0,4,0,0" Maximum="100" Value="{Binding UsageSharePercent, Mode=OneWay}" />
+                      <ProgressBar Height="4" Margin="0,4,0,0" services:FluentMotion.SmoothValue="{Binding UsageSharePercent, Mode=OneWay}" Maximum="100" />
                     </StackPanel>
                     <TextBlock Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource DownloadBrush}" Text="{Binding DownloadText}" />
                     <TextBlock Grid.Column="3" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource UploadBrush}" Text="{Binding UploadText}" />

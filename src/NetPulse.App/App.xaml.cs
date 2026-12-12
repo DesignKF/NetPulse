@@ -45,7 +45,7 @@ public partial class App : Application
             services.AddSingleton<IUpdateService>(sp =>
             {
                 var ver = typeof(App).Assembly.GetName().Version;
-                var versionStr = ver is not null ? $"{ver.Major}.{ver.Minor}.{ver.Build}" : "1.1.0";
+                var versionStr = ver is not null ? $"{ver.Major}.{ver.Minor}.{ver.Build}" : "1.2.0";
                 return new GitHubUpdateService(versionStr, sp.GetRequiredService<ISettingsService>());
             });
             services.AddSingleton<SimulatedNetworkMonitor>();
@@ -97,6 +97,10 @@ public partial class App : Application
 
     private async void OnStartup(object sender, StartupEventArgs e)
     {
+        var settings = Services.GetRequiredService<ISettingsService>().Load();
+        FluentMotion.IsEnabled = settings.EnableAnimations;
+        FluentMotion.InitializeGlobalEffects();
+
         await HostInstance.StartAsync();
     }
 

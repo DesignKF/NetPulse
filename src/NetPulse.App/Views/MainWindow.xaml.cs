@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Windows;
+using NetPulse.App.Services;
 using NetPulse.App.ViewModels;
 using NetPulse.Core.Interfaces;
 using Wpf.Ui;
@@ -35,6 +36,9 @@ public partial class MainWindow : FluentWindow, INavigationWindow
         navigationService.SetNavigationControl(RootNavigation);
         snackbarService.SetSnackbarPresenter(SnackbarPresenter);
         contentDialogService.SetDialogHost(RootContentDialog);
+
+        FluentMotion.AttachWindowEntrance(this, ShellRoot);
+        FluentMotion.AttachNavigationTransitions(RootNavigation);
 
         ViewModel.RequestRestore += RestoreWindow;
         ViewModel.RequestExit += ExitApplication;
@@ -100,5 +104,6 @@ public partial class MainWindow : FluentWindow, INavigationWindow
         Topmost = true;
         Topmost = false;
         Focus();
+        FluentMotion.PlaySubtleRestorePulse(ShellRoot);
     }
 }

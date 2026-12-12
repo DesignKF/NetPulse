@@ -41,6 +41,9 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     private bool _minimizeToTray = true;
 
     [ObservableProperty]
+    private bool _enableAnimations = true;
+
+    [ObservableProperty]
     private bool _excludeLoopbackTraffic = true;
 
     [ObservableProperty]
@@ -68,7 +71,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     private string _databaseSizeText = "0 B";
 
     [ObservableProperty]
-    private string _appVersionText = "NetPulse v1.1.0";
+    private string _appVersionText = "NetPulse v1.2.0";
 
     public IReadOnlyList<ThemeOption> ThemeOptions { get; } =
     [
@@ -115,7 +118,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
         var version = Assembly.GetExecutingAssembly().GetName().Version;
         AppVersionText = version is not null
             ? $"NetPulse v{version.Major}.{version.Minor}.{version.Build} (.NET 8 • Windows 11 Fluent)"
-            : "NetPulse v1.1.0";
+            : "NetPulse v1.2.0";
 
         LoadFromSettings();
     }
@@ -144,6 +147,13 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     partial void OnMinimizeToTrayChanged(bool value)
     {
         if (_suppressSave) return;
+        SaveCurrentSettings();
+    }
+
+    partial void OnEnableAnimationsChanged(bool value)
+    {
+        if (_suppressSave) return;
+        FluentMotion.IsEnabled = value;
         SaveCurrentSettings();
     }
 
@@ -300,6 +310,8 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
             SelectedTheme = s.Theme;
             SelectedSpeedUnit = s.SpeedUnit;
             MinimizeToTray = s.MinimizeToTray;
+            EnableAnimations = s.EnableAnimations;
+            FluentMotion.IsEnabled = s.EnableAnimations;
             ExcludeLoopbackTraffic = s.ExcludeLoopbackTraffic;
             ResolveHostnames = s.ResolveHostnames;
             AskToConnectEnabled = s.AskToConnectEnabled;
@@ -324,6 +336,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
         current.SpeedUnit = SelectedSpeedUnit;
         current.StartWithWindows = StartWithWindows;
         current.MinimizeToTray = MinimizeToTray;
+        current.EnableAnimations = EnableAnimations;
         current.ExcludeLoopbackTraffic = ExcludeLoopbackTraffic;
         current.ResolveHostnames = ResolveHostnames;
         current.AskToConnectEnabled = AskToConnectEnabled;

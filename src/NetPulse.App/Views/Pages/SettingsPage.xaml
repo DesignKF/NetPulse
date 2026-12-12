@@ -5,6 +5,7 @@
   xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
   xmlns:local="clr-namespace:NetPulse.App.Views.Pages"
   xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+  xmlns:services="clr-namespace:NetPulse.App.Services"
   xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
   Title="Settings"
   d:DataContext="{d:DesignInstance local:SettingsPage, IsDesignTimeCreatable=False}"
@@ -42,7 +43,7 @@
         />
       </ui:CardControl>
 
-      <ui:CardControl Margin="0,0,0,20" Icon="{ui:SymbolIcon Gauge24}">
+      <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon Gauge24}">
         <ui:CardControl.Header>
           <StackPanel>
             <TextBlock FontSize="14" FontWeight="Medium" Text="Throughput Display Units" />
@@ -56,6 +57,16 @@
           SelectedValue="{Binding ViewModel.SelectedSpeedUnit, Mode=TwoWay}"
           SelectedValuePath="Value"
         />
+      </ui:CardControl>
+
+      <ui:CardControl Margin="0,0,0,20" Icon="{ui:SymbolIcon Pulse24}">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock FontSize="14" FontWeight="Medium" Text="Smooth Motion &amp; Spring Transitions" />
+            <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Enable subtle bouncy Fluent page transitions, card lifts, and smooth chart motion" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch IsChecked="{Binding ViewModel.EnableAnimations, Mode=TwoWay}" />
       </ui:CardControl>
 
       <!-- Monitoring & Protection -->
@@ -104,8 +115,8 @@
       <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon Desktop20}">
         <ui:CardControl.Header>
           <StackPanel>
-            <TextBlock FontSize="14" FontWeight="Medium" Text="Start Automatically with Windows" />
-            <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Launch NetPulse at sign-in to maintain continuous long-term traffic logs" />
+            <TextBlock FontSize="14" FontWeight="Medium" Text="Start Automatically with Windows (Elevated)" />
+            <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Launch NetPulse automatically at sign-in with administrator rights via Task Scheduler without UAC prompts" />
           </StackPanel>
         </ui:CardControl.Header>
         <ui:ToggleSwitch IsChecked="{Binding ViewModel.StartWithWindows, Mode=TwoWay}" />
@@ -185,9 +196,9 @@
           <ProgressBar
             Height="5"
             Margin="0,12,0,0"
+            services:FluentMotion.SmoothValue="{Binding ViewModel.UpdateCoordinator.DownloadProgressPercent, Mode=OneWay}"
             Maximum="100"
             Visibility="{Binding ViewModel.UpdateCoordinator.IsDownloading, Converter={StaticResource BoolToVisibilityConverter}}"
-            Value="{Binding ViewModel.UpdateCoordinator.DownloadProgressPercent, Mode=OneWay}"
           />
 
           <TextBlock
