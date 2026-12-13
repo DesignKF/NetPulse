@@ -404,12 +404,12 @@ public sealed partial class FirewallViewModel : ObservableObject, INavigationAwa
             ThrottledCount = activeThrottles.Count;
 
             FirewallStatusText = _trackerEngine.IsDemoMode
-                ? (_blockerEnabled ? "Simulated Firewall Active" : "Blocker Master Switch OFF")
+                ? (BlockerEnabled ? "Simulated Firewall Active" : "Blocker Master Switch OFF")
                 : (_trackerEngine.IsElevated
-                    ? (_blockerEnabled ? "Windows Defender Firewall Active" : "Blocker Paused (Master Switch OFF)")
+                    ? (BlockerEnabled ? "Windows Defender Firewall Active" : "Blocker Paused (Master Switch OFF)")
                     : "Admin Required for Changes");
 
-            ThrottleCapabilityText = _limiterEnabled
+            ThrottleCapabilityText = LimiterEnabled
                 ? _trackerEngine.GetThrottleCapability().Message
                 : "Bandwidth Limiter Master Switch is OFF (saved speed caps & priorities are paused).";
 
@@ -477,8 +477,8 @@ public sealed partial class FirewallViewModel : ObservableObject, INavigationAwa
                 ActionText = f.Action.ToString().ToUpperInvariant(),
                 IsAllow = f.Action == FilterRuleAction.Allow,
                 IsEnabled = f.IsEnabled,
-                IsCurrentlyActive = _blockerEnabled && f.IsEnabled && f.IsCurrentlyActive,
-                StatusBadge = !_blockerEnabled
+                IsCurrentlyActive = BlockerEnabled && f.IsEnabled && f.IsCurrentlyActive,
+                StatusBadge = !BlockerEnabled
                     ? "Master OFF"
                     : (!f.IsEnabled
                         ? "Disabled"

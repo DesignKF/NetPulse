@@ -303,7 +303,7 @@ public sealed partial class ConnectionsViewModel : ObservableObject, INavigation
         _snackbarService.Show(
             ok ? "Connection Terminated" : "Unable to Terminate Socket",
             msg,
-            ok ? ControlAppearance.Warning : ControlAppearance.Caution,
+            ok ? ControlAppearance.Success : ControlAppearance.Caution,
             new SymbolIcon(ok ? SymbolRegular.PlugDisconnected24 : SymbolRegular.Warning24),
             TimeSpan.FromSeconds(4));
     }
