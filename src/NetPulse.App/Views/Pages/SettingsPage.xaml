@@ -125,6 +125,16 @@
       <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon Window24}">
         <ui:CardControl.Header>
           <StackPanel>
+            <TextBlock FontSize="14" FontWeight="Medium" Text="Start Minimized to System Tray" />
+            <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Begin monitoring silently in the tray at launch without opening the dashboard window" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch IsChecked="{Binding ViewModel.StartMinimized, Mode=TwoWay}" />
+      </ui:CardControl>
+
+      <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon Window24}">
+        <ui:CardControl.Header>
+          <StackPanel>
             <TextBlock FontSize="14" FontWeight="Medium" Text="Minimize to System Tray on Close" />
             <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Keep monitoring silently in the background when closing the window" />
           </StackPanel>
@@ -171,6 +181,8 @@
               <TextBlock Margin="0,4,0,0" FontSize="12.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}">
                 <Run Text="Installed: " />
                 <Run FontWeight="SemiBold" Text="{Binding ViewModel.UpdateCoordinator.CurrentVersion, Mode=OneWay}" />
+                <Run Text="  •  " />
+                <Run Text="{Binding ViewModel.EditionBadgeText, Mode=OneWay}" />
                 <Run Text="  •  " />
                 <Run Text="{Binding ViewModel.UpdateCoordinator.StatusText, Mode=OneWay}" />
               </TextBlock>
@@ -234,12 +246,23 @@
       <ui:CardControl Margin="0,0,0,8" Icon="{ui:SymbolIcon Database24}">
         <ui:CardControl.Header>
           <StackPanel>
-            <TextBlock FontSize="14" FontWeight="Medium" Text="Local SQLite Telemetry Store" />
+            <StackPanel Orientation="Horizontal">
+              <TextBlock FontSize="14" FontWeight="Medium" Text="Local SQLite Telemetry Store" />
+              <Border Margin="10,0,0,0" Padding="7,2" Background="{StaticResource DownloadSubtleBrush}" CornerRadius="8">
+                <TextBlock FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource DownloadBrush}" Text="{Binding ViewModel.EditionBadgeText, Mode=OneWay}" />
+              </Border>
+            </StackPanel>
             <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="{Binding ViewModel.DatabasePath, Mode=OneWay}" />
           </StackPanel>
         </ui:CardControl.Header>
         <StackPanel Orientation="Horizontal">
           <TextBlock Margin="0,0,12,0" VerticalAlignment="Center" FontWeight="SemiBold" Text="{Binding ViewModel.DatabaseSizeText, Mode=OneWay}" />
+          <ui:Button
+            Margin="0,0,8,0"
+            Command="{Binding ViewModel.OpenDataFolderCommand}"
+            Content="Data Folder"
+            Icon="{ui:SymbolIcon FolderOpen20}"
+          />
           <ui:Button
             Margin="0,0,8,0"
             Command="{Binding ViewModel.ExportAllHistoryCommand}"

@@ -9,7 +9,11 @@ public enum AlertCategory
     LockdownChanged,
     TimedBlockExpired,
     ThrottleChanged,
-    UpdateAvailable
+    UpdateAvailable,
+    ScheduleChanged,
+    FilterRuleApplied,
+    ConnectionTerminated,
+    AutoThrottled
 }
 
 public enum AlertSeverity

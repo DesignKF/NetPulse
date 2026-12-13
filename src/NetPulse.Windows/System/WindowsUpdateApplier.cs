@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using NetPulse.Core.Interfaces;
+using NetPulse.Core.Models;
 using NetPulse.Core.Services;
 
 namespace NetPulse.Windows.System;
@@ -9,7 +10,8 @@ public sealed class WindowsUpdateApplier : IUpdateApplier
     public bool ApplyUpdateAndRestart(
         string downloadedExecutablePath,
         bool runElevated,
-        out string? errorMessage)
+        out string? errorMessage,
+        UpdateAssetKind assetKind = UpdateAssetKind.StandaloneExecutable)
     {
         errorMessage = null;
 
@@ -42,11 +44,17 @@ public sealed class WindowsUpdateApplier : IUpdateApplier
             Directory.CreateDirectory(updatesDir);
 
             var scriptPath = Path.Combine(updatesDir, "apply-update.ps1");
-            var script = UpdateScriptBuilder.BuildReplaceAndRestartScript(
-                Environment.ProcessId,
-                targetExePath,
-                downloadedExecutablePath,
-                runElevated);
+            var script = assetKind == UpdateAssetKind.InstallerExecutable
+                ? UpdateScriptBuilder.BuildRunInstallerAndRestartScript(
+                    Environment.ProcessId,
+                    downloadedExecutablePath,
+                    targetExePath,
+                    runElevated)
+                : UpdateScriptBuilder.BuildReplaceAndRestartScript(
+                    Environment.ProcessId,
+                    targetExePath,
+                    downloadedExecutablePath,
+                    runElevated);
 
             File.WriteAllText(scriptPath, script);
 

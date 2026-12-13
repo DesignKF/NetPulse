@@ -12,7 +12,8 @@ public sealed class ApplicationHostService(
     IServiceProvider serviceProvider,
     TrafficTrackerEngine trackerEngine,
     ISettingsService settingsService,
-    ThemeManagerService themeManager) : IHostedService
+    ThemeManagerService themeManager,
+    AppPaths appPaths) : IHostedService
 {
     private INavigationWindow? _navigationWindow;
 
@@ -53,8 +54,16 @@ public sealed class ApplicationHostService(
         {
             if (!Application.Current.Windows.OfType<MainWindow>().Any())
             {
+                var settings = settingsService.Load();
                 _navigationWindow = (serviceProvider.GetService(typeof(INavigationWindow)) as INavigationWindow)!;
-                _navigationWindow.ShowWindow();
+                if ((appPaths.StartMinimizedArg || settings.StartMinimized) && _navigationWindow is MainWindow mainWindow)
+                {
+                    mainWindow.StartMinimizedToTray();
+                }
+                else
+                {
+                    _navigationWindow.ShowWindow();
+                }
                 _ = _navigationWindow.Navigate(typeof(DashboardPage));
             }
         });

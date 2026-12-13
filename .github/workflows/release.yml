@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release tag version (e.g. v1.1.0)'
+        description: 'Release tag version (e.g. v1.3.0)'
         required: true
-        default: 'v1.1.0'
+        default: 'v1.3.0'
 
 permissions:
   contents: write
@@ -45,38 +45,94 @@ jobs:
       - name: Run unit tests
         run: dotnet test tests/NetPulse.Core.Tests/NetPulse.Core.Tests.csproj --configuration Release --no-build --verbosity normal
 
-      - name: Publish single-file executable and SHA-256 checksum
+      - name: Publish single-file executable, Portable ZIP, Windows Installer, and SHA-256 checksums
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $appVersion = "${{ env.APP_VERSION }}".Trim()
+
           dotnet publish src/NetPulse.App/NetPulse.App.csproj `
             --configuration Release `
             --runtime win-x64 `
             --self-contained true `
-            -p:Version=${{ env.APP_VERSION }} `
-            -p:AssemblyVersion=${{ env.APP_VERSION }}.0 `
-            -p:FileVersion=${{ env.APP_VERSION }}.0 `
+            -p:Version=$appVersion `
+            -p:AssemblyVersion="$appVersion.0" `
+            -p:FileVersion="$appVersion.0" `
             -p:PublishSingleFile=true `
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -o publish/win-x64
 
-          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
-          $exeTarget = "release-assets/NetPulse-win-x64.exe"
+          New-Item -ItemType Directory -Force -Path release-assets, dist/portable-stage | Out-Null
+
+          # 1. Standalone self-contained single-file executable
+          $exeName = "NetPulse-win-x64.exe"
+          $exeTarget = "release-assets/$exeName"
           Copy-Item "publish/win-x64/NetPulse.exe" $exeTarget -Force
-          $hash = (Get-FileHash $exeTarget -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  NetPulse-win-x64.exe" | Out-File -FilePath "release-assets/NetPulse-win-x64.exe.sha256" -Encoding ascii -NoNewline
+
+          # 2. Portable Edition ZIP archive (executable + marker + guide)
+          $portableName = "NetPulse-Portable-$appVersion-win-x64.zip"
+          $portableTarget = "release-assets/$portableName"
+          Copy-Item "publish/win-x64/NetPulse.exe" "dist/portable-stage/NetPulse.exe" -Force
+          New-Item -ItemType File -Force -Path "dist/portable-stage/NetPulse.portable" | Out-Null
+          Copy-Item "installer/PORTABLE-README.txt" "dist/portable-stage/PORTABLE-README.txt" -Force
+          if (Test-Path $portableTarget) { Remove-Item $portableTarget -Force }
+          Compress-Archive -Path dist/portable-stage/* -DestinationPath $portableTarget -CompressionLevel Optimal
+
+          # 3. Windows Installer (Inno Setup 6)
+          function Find-Iscc {
+            $candidates = @(
+              'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+              'C:\Program Files\Inno Setup 6\ISCC.exe'
+            )
+            foreach ($path in $candidates) {
+              if (Test-Path $path) { return $path }
+            }
+            $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+            if ($cmd) { return $cmd.Source }
+            return $null
+          }
+
+          $iscc = Find-Iscc
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = Find-Iscc
+          }
+          if (-not $iscc) {
+            throw 'Inno Setup compiler (ISCC.exe) could not be found or installed.'
+          }
+
+          $sourceDir = (Resolve-Path 'publish/win-x64').Path
+          $outputDir = (Resolve-Path 'release-assets').Path
+          & $iscc "/DAppVersion=$appVersion" "/DSourceDir=$sourceDir" "/DOutputDir=$outputDir" installer/NetPulse.iss
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC.exe failed with exit code $LASTEXITCODE"
+          }
+
+          $setupName = "NetPulse-Setup-$appVersion-win-x64.exe"
+          $setupTarget = "release-assets/$setupName"
+          if (-not (Test-Path $setupTarget)) {
+            throw "Expected setup executable not found: $setupTarget"
+          }
+
+          # 4. Generate SHA-256 checksums for all three release packages
+          foreach ($assetName in @($exeName, $portableName, $setupName)) {
+            $assetPath = "release-assets/$assetName"
+            $hash = (Get-FileHash $assetPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $assetName" | Out-File -FilePath "$assetPath.sha256" -Encoding ascii -NoNewline
+          }
 
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $assets = Get-ChildItem -Path release-assets -File | ForEach-Object { $_.FullName }
           $exists = gh release view "${{ env.RELEASE_TAG }}" 2>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload "${{ env.RELEASE_TAG }}" release-assets/NetPulse-win-x64.exe release-assets/NetPulse-win-x64.exe.sha256 --clobber
+            gh release upload "${{ env.RELEASE_TAG }}" @assets --clobber
           } else {
-            gh release create "${{ env.RELEASE_TAG }}" `
-              release-assets/NetPulse-win-x64.exe `
-              release-assets/NetPulse-win-x64.exe.sha256 `
+            gh release create "${{ env.RELEASE_TAG }}" @assets `
               --title "NetPulse ${{ env.RELEASE_TAG }}" `
               --generate-notes
           }

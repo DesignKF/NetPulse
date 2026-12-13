@@ -22,4 +22,13 @@ public interface IFirewallController
     Task<bool> IsLockdownActiveAsync(CancellationToken ct = default);
 
     Task SetLockdownModeAsync(bool enable, CancellationToken ct = default);
+
+    Task ApplyCustomFilterRuleAsync(CustomFilterRule rule, CancellationToken ct = default) =>
+        Task.CompletedTask;
+
+    Task RemoveCustomFilterRuleAsync(long ruleId, CancellationToken ct = default) =>
+        Task.CompletedTask;
+
+    Task RemoveAllCustomFilterRulesAsync(CancellationToken ct = default) =>
+        Task.CompletedTask;
 }

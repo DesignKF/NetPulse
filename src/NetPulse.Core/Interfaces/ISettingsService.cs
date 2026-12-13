@@ -11,5 +11,5 @@ public interface ISettingsService
 public interface IStartupManager
 {
     bool IsEnabled();
-    void SetEnabled(bool enabled, string executablePath);
+    void SetEnabled(bool enabled, string executablePath, string? arguments = null);
 }

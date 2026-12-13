@@ -53,7 +53,7 @@ public sealed class WindowsQosThrottleController : IBandwidthThrottleController
         const string script = """
             Get-NetQosPolicy -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -like 'NetPulse_Throttle_*' } |
-            Select-Object Name, AppPathNameMatchCondition, ThrottleRateActionBitsPerSecond |
+            Select-Object Name, AppPathNameMatchCondition, ThrottleRateActionBitsPerSecond, DSCPAction |
             ConvertTo-Json -Compress
             """;
 
@@ -87,10 +87,18 @@ public sealed class WindowsQosThrottleController : IBandwidthThrottleController
         return list;
     }
 
-    public async Task SetAppThrottleAsync(
+    public Task SetAppThrottleAsync(
         string exePath,
         string displayName,
         long bytesPerSecondLimit,
+        CancellationToken ct = default) =>
+        SetAppQosPolicyAsync(exePath, displayName, bytesPerSecondLimit, AppPriorityLevel.Normal, ct);
+
+    public async Task SetAppQosPolicyAsync(
+        string exePath,
+        string displayName,
+        long bytesPerSecondLimit,
+        AppPriorityLevel priority,
         CancellationToken ct = default)
     {
         var cap = GetCapability();
@@ -106,18 +114,25 @@ public sealed class WindowsQosThrottleController : IBandwidthThrottleController
         var policyName = BuildPolicyName(exePath);
         var escapedPolicy = UpdateScriptBuilder.EscapePsSingleQuoted(policyName);
         var escapedPath = UpdateScriptBuilder.EscapePsSingleQuoted(exePath);
+        int? dscp = MapPriorityToDscp(priority);
 
         string script;
-        if (bytesPerSecondLimit <= 0)
+        if (bytesPerSecondLimit <= 0 && dscp is null)
         {
             script = $"Remove-NetQosPolicy -Name '{escapedPolicy}' -PolicyStore ActiveStore -Confirm:$false -ErrorAction SilentlyContinue";
         }
         else
         {
-            long bitsPerSecond = Math.Max(8_192, bytesPerSecondLimit * 8L);
+            var throttleArg = bytesPerSecondLimit > 0
+                ? $"-ThrottleRateActionBitsPerSecond {Math.Max(8_192, bytesPerSecondLimit * 8L)}"
+                : string.Empty;
+            var dscpArg = dscp.HasValue
+                ? $"-DSCPAction {dscp.Value}"
+                : string.Empty;
+
             script = $"""
                 Remove-NetQosPolicy -Name '{escapedPolicy}' -PolicyStore ActiveStore -Confirm:$false -ErrorAction SilentlyContinue
-                New-NetQosPolicy -Name '{escapedPolicy}' -AppPathNameMatchCondition '{escapedPath}' -ThrottleRateActionBitsPerSecond {bitsPerSecond} -PolicyStore ActiveStore -NetworkProfile All | Out-Null
+                New-NetQosPolicy -Name '{escapedPolicy}' -AppPathNameMatchCondition '{escapedPath}' {throttleArg} {dscpArg} -PolicyStore ActiveStore -NetworkProfile All | Out-Null
                 """;
         }
 
@@ -125,7 +140,7 @@ public sealed class WindowsQosThrottleController : IBandwidthThrottleController
     }
 
     public Task RemoveAppThrottleAsync(string exePath, CancellationToken ct = default) =>
-        SetAppThrottleAsync(exePath, Path.GetFileNameWithoutExtension(exePath), 0, ct);
+        SetAppQosPolicyAsync(exePath, Path.GetFileNameWithoutExtension(exePath), 0, AppPriorityLevel.Normal, ct);
 
     public async Task ClearAllThrottlesAsync(CancellationToken ct = default)
     {
@@ -147,17 +162,42 @@ public sealed class WindowsQosThrottleController : IBandwidthThrottleController
     private static void AddFromJson(JsonElement el, List<AppThrottleRule> list)
     {
         var path = el.TryGetProperty("AppPathNameMatchCondition", out var p) ? p.GetString() : null;
-        long bps = el.TryGetProperty("ThrottleRateActionBitsPerSecond", out var r) && r.TryGetInt64(out var val) ? val / 8 : 0;
-        if (!string.IsNullOrWhiteSpace(path) && bps > 0)
+        long bps = el.TryGetProperty("ThrottleRateActionBitsPerSecond", out var r) && r.ValueKind == JsonValueKind.Number && r.TryGetInt64(out var val)
+            ? val / 8
+            : 0;
+        var priority = AppPriorityLevel.Normal;
+        if (el.TryGetProperty("DSCPAction", out var dEl) && dEl.ValueKind == JsonValueKind.Number && dEl.TryGetInt32(out int dscp))
+        {
+            priority = MapDscpToPriority(dscp);
+        }
+
+        if (!string.IsNullOrWhiteSpace(path) && (bps > 0 || priority != AppPriorityLevel.Normal))
         {
             list.Add(new AppThrottleRule
             {
                 ExePath = path,
                 DisplayName = Path.GetFileNameWithoutExtension(path),
-                LimitBytesPerSec = bps
+                LimitBytesPerSec = bps,
+                Priority = priority
             });
         }
     }
+
+    private static int? MapPriorityToDscp(AppPriorityLevel priority) => priority switch
+    {
+        AppPriorityLevel.Low => 8,
+        AppPriorityLevel.High => 26,
+        AppPriorityLevel.Critical => 46,
+        _ => null
+    };
+
+    private static AppPriorityLevel MapDscpToPriority(int dscp) => dscp switch
+    {
+        <= 12 => AppPriorityLevel.Low,
+        >= 40 => AppPriorityLevel.Critical,
+        >= 20 => AppPriorityLevel.High,
+        _ => AppPriorityLevel.Normal
+    };
 
     private static string BuildPolicyName(string exePath)
     {

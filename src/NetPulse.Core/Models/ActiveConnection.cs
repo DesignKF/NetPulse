@@ -1,3 +1,5 @@
+using NetPulse.Core.Services;
+
 namespace NetPulse.Core.Models;
 
 public sealed class ActiveConnection
@@ -14,6 +16,9 @@ public sealed class ActiveConnection
     public string RemoteHostname { get; set; } = string.Empty;
     public string State { get; init; } = string.Empty;
     public bool IsBlocked { get; set; }
+
+    public NetworkZone Zone => NetworkZoneClassifier.Classify(RemoteAddress);
+    public string ZoneLabel => NetworkZoneClassifier.FormatLabel(Zone);
 
     public string LocalEndpoint => FormatEndpoint(LocalAddress, LocalPort);
     public string RemoteEndpoint => FormatEndpoint(RemoteAddress, RemotePort);

@@ -63,6 +63,16 @@ public partial class MainWindow : FluentWindow, INavigationWindow
         Activate();
     }
 
+    public void StartMinimizedToTray()
+    {
+        WindowState = WindowState.Minimized;
+        ShowInTaskbar = false;
+        Show();
+        Hide();
+        ShowInTaskbar = true;
+        WindowState = WindowState.Normal;
+    }
+
     public void CloseWindow() => Close();
 
     protected override void OnClosing(CancelEventArgs e)

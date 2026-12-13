@@ -15,6 +15,7 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
     private readonly IBandwidthThrottleController _throttleController;
     private readonly INetworkTrafficMonitor _liveMonitor;
     private readonly IConnectionInspector _liveConnectionInspector;
+    private readonly IConnectionTerminator _connectionTerminator;
     private readonly SimulatedNetworkMonitor _simulatedMonitor;
     private readonly ISettingsService _settingsService;
     private readonly bool _isElevated;
@@ -27,8 +28,10 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
     private readonly Queue<TrafficSample> _samples = new(MaxLiveSamples);
     private readonly Dictionary<string, SessionAppState> _sessionApps = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, ProcessTrafficDelta> _pendingFlush = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, ConnectionHistoryEntry> _pendingConnectionHistory = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, AppFirewallRule> _firewallRules = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, AppThrottleRule> _throttleRules = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<long, CustomFilterRule> _customFilters = new();
     private readonly ConcurrentDictionary<string, AppTrustRecord> _trustRecords = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, PendingConnectPrompt> _pendingPrompts = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<DataQuota> _quotas = [];
@@ -42,6 +45,9 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
     private int _ticksSinceQuotaCheck;
     private bool _demoMode;
     private bool _lockdownActive;
+    private bool _blockerEnabled = true;
+    private bool _limiterEnabled = true;
+    private bool _schedulerEnabled = true;
     private bool _askToConnectEnabled;
     private bool _askToConnectBlockUntilApproved;
     private int _unreadAlertsCount;
@@ -74,13 +80,15 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
         SimulatedNetworkMonitor? simulatedMonitor = null,
         TimeSpan? tickInterval = null,
         TimeSpan? flushInterval = null,
-        IBandwidthThrottleController? throttleController = null)
+        IBandwidthThrottleController? throttleController = null,
+        IConnectionTerminator? connectionTerminator = null)
     {
         _repository = repository;
         _firewallController = firewallController;
         _throttleController = throttleController ?? new NoOpBandwidthThrottleController();
         _liveMonitor = liveMonitor;
         _liveConnectionInspector = liveConnectionInspector;
+        _connectionTerminator = connectionTerminator ?? new NoOpConnectionTerminator();
         _settingsService = settingsService;
         _isElevated = isElevated;
         _simulatedMonitor = simulatedMonitor ?? new SimulatedNetworkMonitor();
@@ -92,6 +100,9 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
     public bool IsDemoMode => _demoMode;
     public bool IsElevated => _isElevated;
     public bool IsLockdownActive => _lockdownActive;
+    public bool BlockerEnabled => _blockerEnabled;
+    public bool LimiterEnabled => _limiterEnabled;
+    public bool SchedulerEnabled => _schedulerEnabled;
 
     private INetworkTrafficMonitor ActiveMonitor => _demoMode ? _simulatedMonitor : _liveMonitor;
     private IConnectionInspector ActiveConnectionInspector => _demoMode ? _simulatedMonitor : _liveConnectionInspector;
@@ -107,6 +118,9 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
 
         var settings = _settingsService.Load();
         _demoMode = settings.DemoMode;
+        _blockerEnabled = settings.BlockerEnabled;
+        _limiterEnabled = settings.LimiterEnabled;
+        _schedulerEnabled = settings.SchedulerEnabled;
         _askToConnectEnabled = settings.AskToConnectEnabled;
         _askToConnectBlockUntilApproved = settings.AskToConnectBlockUntilApproved;
         _liveMonitor.ExcludeLoopbackTraffic = settings.ExcludeLoopbackTraffic;
@@ -231,6 +245,11 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
                 UnreadAlertsCount = _unreadAlertsCount,
                 PendingApprovalsCount = _pendingPrompts.Count,
                 ActiveQuotasCount = _quotas.Count(q => q.IsEnabled),
+                CustomFiltersCount = _customFilters.Values.Count(f => f.IsEnabled),
+                ActiveScheduledRulesCount = _customFilters.Values.Count(f => f.IsEnabled && f.ScheduleEnabled && f.IsCurrentlyActive),
+                BlockerEnabled = _blockerEnabled,
+                LimiterEnabled = _limiterEnabled,
+                SchedulerEnabled = _schedulerEnabled,
                 MonitoringMode = ActiveMonitor.ModeName,
                 IsElevated = _isElevated
             };
@@ -281,6 +300,7 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
                     BlockExpiresAtUtc = rule?.ExpiresAtUtc,
                     BlockUntilRestart = rule?.UntilRestart ?? false,
                     ThrottleLimitBytesPerSec = throttle?.LimitBytesPerSec ?? 0,
+                    Priority = throttle?.Priority ?? AppPriorityLevel.Normal,
                     LastSeenUtc = app.LastSeenUtc,
                     UsageSharePercent = grandTotal > 0 ? Math.Round((double)total / grandTotal * 100.0, 2) : 0,
                     SparklineSamples = app.Sparkline.ToArray()
@@ -361,6 +381,7 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
                     if (_throttleRules.TryGetValue(app.ExePath, out var throttle))
                     {
                         app.ThrottleLimitBytesPerSec = throttle.LimitBytesPerSec;
+                        app.Priority = throttle.Priority;
                     }
 
                     if (_connectionCountsByExe.TryGetValue(app.ExePath, out var connCount))
@@ -401,9 +422,20 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
                 continue;
             }
 
+            if (!_blockerEnabled)
+            {
+                continue;
+            }
+
             if (!string.IsNullOrWhiteSpace(conn.ExePath) &&
                 _firewallRules.TryGetValue(conn.ExePath, out var rule) &&
                 rule.IsBlockingAny)
+            {
+                conn.IsBlocked = true;
+                continue;
+            }
+
+            if (IsConnectionBlockedByCustomFilters(conn))
             {
                 conn.IsBlocked = true;
             }
@@ -444,7 +476,7 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
                 "Administrator privileges are required to modify Windows Firewall rules.");
         }
 
-        if (!_demoMode)
+        if (!_demoMode && _blockerEnabled)
         {
             await _firewallController
                 .SetAppBlockAsync(exePath, displayName, blockOutbound, blockInbound, ct)
@@ -515,15 +547,324 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
     {
         if (!_demoMode && _firewallController.IsAvailable)
         {
-            foreach (var rule in _firewallRules.Values)
+            if (!_blockerEnabled)
             {
-                await _firewallController
-                    .SetAppBlockAsync(rule.ExePath, rule.DisplayName, rule.BlockOutbound, rule.BlockInbound, ct)
-                    .ConfigureAwait(false);
+                await _firewallController.UnblockAllAsync(ct).ConfigureAwait(false);
+                await _firewallController.RemoveAllCustomFilterRulesAsync(ct).ConfigureAwait(false);
+            }
+            else
+            {
+                foreach (var rule in _firewallRules.Values)
+                {
+                    await _firewallController
+                        .SetAppBlockAsync(rule.ExePath, rule.DisplayName, rule.BlockOutbound, rule.BlockInbound, ct)
+                        .ConfigureAwait(false);
+                }
+
+                foreach (var filter in _customFilters.Values)
+                {
+                    if (filter.IsEnabled && filter.IsCurrentlyActive)
+                    {
+                        await _firewallController.ApplyCustomFilterRuleAsync(filter, ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await _firewallController.RemoveCustomFilterRuleAsync(filter.Id, ct).ConfigureAwait(false);
+                    }
+                }
             }
         }
 
         SyncSimulatedBlocks();
+    }
+
+    // --- Master Switches (Blocker / Limiter / Scheduler) ---
+    public async Task SetMasterSwitchesAsync(
+        bool blockerEnabled,
+        bool limiterEnabled,
+        bool schedulerEnabled,
+        CancellationToken ct = default)
+    {
+        bool blockerChanged = _blockerEnabled != blockerEnabled;
+        bool limiterChanged = _limiterEnabled != limiterEnabled;
+        bool schedulerChanged = _schedulerEnabled != schedulerEnabled;
+
+        _blockerEnabled = blockerEnabled;
+        _limiterEnabled = limiterEnabled;
+        _schedulerEnabled = schedulerEnabled;
+
+        if (blockerChanged)
+        {
+            await SyncFirewallRulesAsync(ct).ConfigureAwait(false);
+        }
+
+        if (limiterChanged && !_demoMode && _throttleController.GetCapability().CanApply)
+        {
+            if (!limiterEnabled)
+            {
+                await _throttleController.ClearAllThrottlesAsync(ct).ConfigureAwait(false);
+            }
+            else
+            {
+                foreach (var rule in _throttleRules.Values)
+                {
+                    await _throttleController
+                        .SetAppQosPolicyAsync(rule.ExePath, rule.DisplayName, rule.LimitBytesPerSec, rule.Priority, ct)
+                        .ConfigureAwait(false);
+                }
+            }
+        }
+
+        SyncSimulatedBlocks();
+        SyncSimulatedThrottles();
+
+        if (schedulerChanged)
+        {
+            await EvaluateScheduledRulesAsync(DateTime.Now, ct).ConfigureAwait(false);
+        }
+
+        TickUpdated?.Invoke(this, EventArgs.Empty);
+    }
+
+    // --- Custom Filters & Rule Scheduler ---
+    public IReadOnlyList<CustomFilterRule> GetCustomFilterRules() =>
+        _customFilters.Values.OrderByDescending(f => f.Id).ToList();
+
+    public async Task<long> SaveCustomFilterRuleAsync(CustomFilterRule rule, CancellationToken ct = default)
+    {
+        if (!_demoMode && !_firewallController.IsAvailable)
+        {
+            throw new UnauthorizedAccessException(
+                "Administrator privileges are required to create Windows Firewall filter rules.");
+        }
+
+        var id = await _repository.UpsertCustomFilterRuleAsync(rule, ct).ConfigureAwait(false);
+        rule.Id = id;
+        rule.IsCurrentlyActive = ComputeFilterActiveState(rule, DateTime.Now);
+        _customFilters[id] = rule;
+
+        if (!_demoMode)
+        {
+            if (_blockerEnabled && rule.IsEnabled && rule.IsCurrentlyActive)
+            {
+                await _firewallController.ApplyCustomFilterRuleAsync(rule, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await _firewallController.RemoveCustomFilterRuleAsync(rule.Id, ct).ConfigureAwait(false);
+            }
+        }
+
+        SyncSimulatedBlocks();
+        await RaiseAlertAsync(new AlertEvent
+        {
+            Category = AlertCategory.FilterRuleApplied,
+            Severity = AlertSeverity.Info,
+            Title = rule.IsEnabled ? $"Filter Rule Saved: {rule.Name}" : $"Filter Rule Disabled: {rule.Name}",
+            Message = $"{rule.Action}: {rule.MatchSummary} ({rule.ScheduleSummary})",
+            ExePath = string.IsNullOrWhiteSpace(rule.ExePath) ? null : rule.ExePath
+        }, ct).ConfigureAwait(false);
+
+        TickUpdated?.Invoke(this, EventArgs.Empty);
+        return id;
+    }
+
+    public async Task DeleteCustomFilterRuleAsync(long ruleId, CancellationToken ct = default)
+    {
+        if (!_demoMode && _firewallController.IsAvailable)
+        {
+            await _firewallController.RemoveCustomFilterRuleAsync(ruleId, ct).ConfigureAwait(false);
+        }
+
+        _customFilters.TryRemove(ruleId, out _);
+        await _repository.DeleteCustomFilterRuleAsync(ruleId, ct).ConfigureAwait(false);
+        SyncSimulatedBlocks();
+        TickUpdated?.Invoke(this, EventArgs.Empty);
+    }
+
+    public Task<long> QuickBlockRemoteIpAsync(
+        string remoteIp,
+        int? remotePort = null,
+        string? exePath = null,
+        string? displayName = null,
+        CancellationToken ct = default)
+    {
+        var cleanIp = remoteIp?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(cleanIp) || cleanIp == "*")
+        {
+            throw new ArgumentException("A specific remote IP address is required.", nameof(remoteIp));
+        }
+
+        var portStr = remotePort.HasValue && remotePort.Value > 0 ? remotePort.Value.ToString(CultureInfo.InvariantCulture) : string.Empty;
+        var targetLabel = string.IsNullOrWhiteSpace(displayName) ? "All Applications" : displayName;
+        var rule = new CustomFilterRule
+        {
+            Name = string.IsNullOrEmpty(portStr) ? $"Block {cleanIp}" : $"Block {cleanIp}:{portStr}",
+            ExePath = exePath ?? string.Empty,
+            DisplayName = targetLabel,
+            RemoteAddresses = cleanIp,
+            RemotePorts = portStr,
+            Protocol = FilterRuleProtocol.Any,
+            Zone = NetworkZoneClassifier.Classify(cleanIp),
+            Direction = FilterRuleDirection.Both,
+            Action = FilterRuleAction.Block,
+            IsEnabled = true,
+            ScheduleEnabled = false,
+            CreatedUtc = DateTime.UtcNow
+        };
+
+        return SaveCustomFilterRuleAsync(rule, ct);
+    }
+
+    public async Task EvaluateScheduledRulesAsync(DateTime localNow, CancellationToken ct = default)
+    {
+        foreach (var rule in _customFilters.Values)
+        {
+            bool nextActive = ComputeFilterActiveState(rule, localNow);
+            if (nextActive == rule.IsCurrentlyActive)
+            {
+                continue;
+            }
+
+            rule.IsCurrentlyActive = nextActive;
+            if (!_demoMode && _firewallController.IsAvailable)
+            {
+                try
+                {
+                    if (_blockerEnabled && nextActive)
+                    {
+                        await _firewallController.ApplyCustomFilterRuleAsync(rule, ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await _firewallController.RemoveCustomFilterRuleAsync(rule.Id, ct).ConfigureAwait(false);
+                    }
+                }
+                catch
+                {
+                    // Continue evaluating remaining scheduled rules.
+                }
+            }
+
+            if (rule.ScheduleEnabled && rule.IsEnabled)
+            {
+                await RaiseAlertAsync(new AlertEvent
+                {
+                    Category = AlertCategory.ScheduleChanged,
+                    Severity = AlertSeverity.Info,
+                    Title = nextActive ? $"Scheduled Rule Activated: {rule.Name}" : $"Scheduled Rule Paused: {rule.Name}",
+                    Message = nextActive
+                        ? $"{rule.MatchSummary} entered schedule window ({rule.ScheduleSummary})."
+                        : $"{rule.MatchSummary} exited schedule window.",
+                    ExePath = string.IsNullOrWhiteSpace(rule.ExePath) ? null : rule.ExePath
+                }, ct).ConfigureAwait(false);
+            }
+        }
+
+        SyncSimulatedBlocks();
+    }
+
+    // --- Connection History & Termination ---
+    public async Task<IReadOnlyList<ConnectionHistoryEntry>> GetConnectionHistoryAsync(
+        int limit = 500,
+        CancellationToken ct = default)
+    {
+        var persisted = await _repository.GetConnectionHistoryAsync(limit, ct).ConfigureAwait(false);
+        var map = new Dictionary<string, ConnectionHistoryEntry>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var item in persisted)
+        {
+            var key = BuildConnectionHistoryKey(item.ExePath, item.Protocol, item.RemoteAddress, item.RemotePort);
+            map[key] = item;
+        }
+
+        lock (_stateLock)
+        {
+            foreach (var pending in _pendingConnectionHistory.Values)
+            {
+                var key = BuildConnectionHistoryKey(pending.ExePath, pending.Protocol, pending.RemoteAddress, pending.RemotePort);
+                if (map.TryGetValue(key, out var existing))
+                {
+                    existing.HitCount += pending.HitCount;
+                    if (pending.LastSeenUtc > existing.LastSeenUtc)
+                    {
+                        existing.LastSeenUtc = pending.LastSeenUtc;
+                    }
+                    if (!string.IsNullOrWhiteSpace(pending.RemoteHostname) &&
+                        !string.Equals(pending.RemoteHostname, pending.RemoteAddress, StringComparison.OrdinalIgnoreCase))
+                    {
+                        existing.RemoteHostname = pending.RemoteHostname;
+                    }
+                }
+                else
+                {
+                    map[key] = new ConnectionHistoryEntry
+                    {
+                        Id = pending.Id,
+                        ExePath = pending.ExePath,
+                        ProcessName = pending.ProcessName,
+                        DisplayName = pending.DisplayName,
+                        Protocol = pending.Protocol,
+                        RemoteAddress = pending.RemoteAddress,
+                        RemotePort = pending.RemotePort,
+                        RemoteHostname = pending.RemoteHostname,
+                        Zone = pending.Zone,
+                        FirstSeenUtc = pending.FirstSeenUtc,
+                        LastSeenUtc = pending.LastSeenUtc,
+                        HitCount = pending.HitCount
+                    };
+                }
+            }
+        }
+
+        return map.Values
+            .OrderByDescending(x => x.LastSeenUtc)
+            .Take(Math.Clamp(limit, 1, 5000))
+            .ToList();
+    }
+
+    public async Task ClearConnectionHistoryAsync(CancellationToken ct = default)
+    {
+        lock (_stateLock)
+        {
+            _pendingConnectionHistory.Clear();
+        }
+        await _repository.ClearConnectionHistoryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<(bool Success, string Message)> TryTerminateConnectionAsync(
+        ActiveConnection connection,
+        CancellationToken ct = default)
+    {
+        bool ok;
+        string msg;
+
+        if (_demoMode)
+        {
+            ok = _simulatedMonitor.TerminateSimulatedConnection(connection);
+            msg = ok
+                ? $"Simulated TCP socket to {connection.RemoteEndpoint} closed."
+                : "Unable to close simulated socket.";
+        }
+        else
+        {
+            ok = _connectionTerminator.TryTerminateConnection(connection, out msg);
+        }
+
+        if (ok)
+        {
+            await RaiseAlertAsync(new AlertEvent
+            {
+                Category = AlertCategory.ConnectionTerminated,
+                Severity = AlertSeverity.Warning,
+                Title = $"Connection Terminated: {connection.DisplayName}",
+                Message = $"Closed {connection.Protocol} socket {connection.LocalEndpoint} → {connection.RemoteEndpoint}.",
+                ExePath = string.IsNullOrWhiteSpace(connection.ExePath) ? null : connection.ExePath
+            }, ct).ConfigureAwait(false);
+            TickUpdated?.Invoke(this, EventArgs.Empty);
+        }
+
+        return (ok, msg);
     }
 
     // --- Panic Lockdown ---
@@ -646,6 +987,8 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
                 LimitBytes = q.LimitBytes,
                 WarnPercent = q.WarnPercent,
                 AutoBlockOnExceed = q.AutoBlockOnExceed,
+                ExceedAction = q.EffectiveExceedAction,
+                ThrottleBytesPerSecOnExceed = q.ThrottleBytesPerSecOnExceed,
                 IsEnabled = q.IsEnabled,
                 LastWarnedPeriodKey = q.LastWarnedPeriodKey,
                 LastExceededPeriodKey = q.LastExceededPeriodKey,
@@ -682,14 +1025,14 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
         TickUpdated?.Invoke(this, EventArgs.Empty);
     }
 
-    // --- Bandwidth Throttling ---
+    // --- Bandwidth Throttling & Priorities ---
     public ThrottleCapability GetThrottleCapability()
     {
         if (_demoMode)
         {
             return new ThrottleCapability(
                 ThrottleSupportStatus.Simulated,
-                "Demo Mode: outbound speed caps are simulated in real time.");
+                "Demo Mode: outbound speed caps & priorities are simulated in real time.");
         }
         return _throttleController.GetCapability();
     }
@@ -697,10 +1040,23 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
     public IReadOnlyList<AppThrottleRule> GetThrottleRules() =>
         _throttleRules.Values.OrderBy(r => r.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
 
-    public async Task SetAppThrottleAsync(
+    public Task SetAppThrottleAsync(
         string exePath,
         string displayName,
         long bytesPerSecondLimit,
+        CancellationToken ct = default)
+    {
+        var existingPrio = _throttleRules.TryGetValue(exePath, out var existing)
+            ? existing.Priority
+            : AppPriorityLevel.Normal;
+        return SetAppQosAsync(exePath, displayName, bytesPerSecondLimit, existingPrio, ct);
+    }
+
+    public async Task SetAppQosAsync(
+        string exePath,
+        string displayName,
+        long bytesPerSecondLimit,
+        AppPriorityLevel priority,
         CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(exePath))
@@ -720,38 +1076,47 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
                 throw new NotSupportedException(cap.Message);
             }
 
-            await _throttleController
-                .SetAppThrottleAsync(exePath, displayName, bytesPerSecondLimit, ct)
-                .ConfigureAwait(false);
+            if (_limiterEnabled)
+            {
+                await _throttleController
+                    .SetAppQosPolicyAsync(exePath, displayName, bytesPerSecondLimit, priority, ct)
+                    .ConfigureAwait(false);
+            }
         }
 
         var safeName = string.IsNullOrWhiteSpace(displayName)
             ? Path.GetFileNameWithoutExtension(exePath)
             : displayName;
 
-        if (bytesPerSecondLimit <= 0)
+        var rule = new AppThrottleRule
+        {
+            ExePath = exePath,
+            DisplayName = safeName,
+            LimitBytesPerSec = Math.Max(0, bytesPerSecondLimit),
+            Priority = priority,
+            CreatedUtc = DateTime.UtcNow
+        };
+
+        if (!rule.HasAnyPolicy)
         {
             _throttleRules.TryRemove(exePath, out _);
             await _repository.DeleteThrottleRuleAsync(exePath, ct).ConfigureAwait(false);
         }
         else
         {
-            var rule = new AppThrottleRule
-            {
-                ExePath = exePath,
-                DisplayName = safeName,
-                LimitBytesPerSec = bytesPerSecondLimit,
-                CreatedUtc = DateTime.UtcNow
-            };
             _throttleRules[exePath] = rule;
             await _repository.UpsertThrottleRuleAsync(rule, ct).ConfigureAwait(false);
+
+            var descParts = new List<string>();
+            if (rule.LimitBytesPerSec > 0) descParts.Add($"cap {ByteFormatter.FormatSpeed(rule.LimitBytesPerSec)} outbound");
+            if (rule.Priority != AppPriorityLevel.Normal) descParts.Add($"priority {rule.Priority}");
 
             await RaiseAlertAsync(new AlertEvent
             {
                 Category = AlertCategory.ThrottleChanged,
                 Severity = AlertSeverity.Info,
-                Title = "Outbound Speed Cap Applied",
-                Message = $"{safeName} limited to {ByteFormatter.FormatSpeed(bytesPerSecondLimit)} outbound.",
+                Title = "QoS Policy Updated",
+                Message = $"{safeName}: {string.Join(", ", descParts)}.",
                 ExePath = exePath
             }, ct).ConfigureAwait(false);
         }
@@ -777,6 +1142,72 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
         SyncSimulatedThrottles();
         TickUpdated?.Invoke(this, EventArgs.Empty);
     }
+
+    private bool ComputeFilterActiveState(CustomFilterRule rule, DateTime localNow)
+    {
+        if (!rule.IsEnabled)
+        {
+            return false;
+        }
+
+        if (!rule.ScheduleEnabled)
+        {
+            return true;
+        }
+
+        if (!_schedulerEnabled)
+        {
+            return false;
+        }
+
+        return ScheduleEvaluator.IsActiveAt(rule.ScheduleDays, rule.ScheduleStartMinutes, rule.ScheduleEndMinutes, localNow);
+    }
+
+    private bool IsConnectionBlockedByCustomFilters(ActiveConnection conn)
+    {
+        foreach (var filter in _customFilters.Values)
+        {
+            if (!filter.IsEnabled || !filter.IsCurrentlyActive || filter.Action != FilterRuleAction.Block)
+            {
+                continue;
+            }
+
+            if (!filter.IsAllApps && !string.Equals(filter.ExePath, conn.ExePath, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (filter.Zone != NetworkZone.Any && filter.Zone != conn.Zone)
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(filter.RemoteAddresses))
+            {
+                var tokens = filter.RemoteAddresses.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                if (!tokens.Any(t => string.Equals(t.Trim(), conn.RemoteAddress, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(filter.RemotePorts))
+            {
+                var ports = filter.RemotePorts.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                if (!ports.Any(p => string.Equals(p.Trim(), conn.RemotePort.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)))
+                {
+                    continue;
+                }
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private static string BuildConnectionHistoryKey(string exePath, string protocol, string remoteIp, int remotePort) =>
+        $"{exePath}|{protocol}|{remoteIp}|{remotePort}";
 
     // --- Alerts ---
     public Task<IReadOnlyList<AlertEvent>> GetAlertsAsync(int limit = 200, CancellationToken ct = default) =>
@@ -805,21 +1236,32 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
         try
         {
             List<ProcessTrafficDelta> batch;
+            List<ConnectionHistoryEntry> historyBatch;
             lock (_stateLock)
             {
-                if (_pendingFlush.Count == 0)
+                if (_pendingFlush.Count == 0 && _pendingConnectionHistory.Count == 0)
                 {
                     return;
                 }
 
                 batch = _pendingFlush.Values.ToList();
                 _pendingFlush.Clear();
+
+                historyBatch = _pendingConnectionHistory.Values.ToList();
+                _pendingConnectionHistory.Clear();
             }
 
             var nowUtc = DateTime.UtcNow;
             try
             {
-                await _repository.RecordTrafficBatchAsync(nowUtc, batch, ct).ConfigureAwait(false);
+                if (batch.Count > 0)
+                {
+                    await _repository.RecordTrafficBatchAsync(nowUtc, batch, ct).ConfigureAwait(false);
+                }
+                if (historyBatch.Count > 0)
+                {
+                    await _repository.RecordConnectionHistoryBatchAsync(nowUtc, historyBatch, ct).ConfigureAwait(false);
+                }
             }
             catch
             {
@@ -838,6 +1280,20 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
                         else
                         {
                             _pendingFlush[delta.ExePath] = delta;
+                        }
+                    }
+
+                    foreach (var h in historyBatch)
+                    {
+                        var key = BuildConnectionHistoryKey(h.ExePath, h.Protocol, h.RemoteAddress, h.RemotePort);
+                        if (_pendingConnectionHistory.TryGetValue(key, out var existingH))
+                        {
+                            existingH.HitCount += h.HitCount;
+                            if (h.LastSeenUtc > existingH.LastSeenUtc) existingH.LastSeenUtc = h.LastSeenUtc;
+                        }
+                        else
+                        {
+                            _pendingConnectionHistory[key] = h;
                         }
                     }
                 }
@@ -860,6 +1316,7 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
             lock (_stateLock)
             {
                 _pendingFlush.Clear();
+                _pendingConnectionHistory.Clear();
                 _sessionApps.Clear();
                 _samples.Clear();
                 _sessionReceived = 0;
@@ -1037,6 +1494,47 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
                 }
             }
 
+            foreach (var c in connections)
+            {
+                if (string.IsNullOrWhiteSpace(c.ExePath) ||
+                    string.IsNullOrWhiteSpace(c.RemoteAddress) ||
+                    c.RemoteAddress == "*" ||
+                    c.RemoteAddress == "0.0.0.0" ||
+                    c.RemoteAddress == "::" ||
+                    c.RemotePort <= 0)
+                {
+                    continue;
+                }
+
+                var key = BuildConnectionHistoryKey(c.ExePath, c.Protocol, c.RemoteAddress, c.RemotePort);
+                if (_pendingConnectionHistory.TryGetValue(key, out var existingHist))
+                {
+                    existingHist.LastSeenUtc = nowUtc;
+                    if (!string.IsNullOrWhiteSpace(c.RemoteHostname) &&
+                        !string.Equals(c.RemoteHostname, c.RemoteAddress, StringComparison.OrdinalIgnoreCase))
+                    {
+                        existingHist.RemoteHostname = c.RemoteHostname;
+                    }
+                }
+                else
+                {
+                    _pendingConnectionHistory[key] = new ConnectionHistoryEntry
+                    {
+                        ExePath = c.ExePath,
+                        ProcessName = c.ProcessName,
+                        DisplayName = c.DisplayName,
+                        Protocol = c.Protocol,
+                        RemoteAddress = c.RemoteAddress,
+                        RemotePort = c.RemotePort,
+                        RemoteHostname = c.RemoteHostname,
+                        Zone = c.Zone,
+                        FirstSeenUtc = nowUtc,
+                        LastSeenUtc = nowUtc,
+                        HitCount = 1
+                    };
+                }
+            }
+
             foreach (var app in _sessionApps.Values)
             {
                 if (activeRates.TryGetValue(app.ExePath, out var rates))
@@ -1074,10 +1572,12 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
             _connectionCountsByExe = connCounts;
             _activeConnectionsCount = connections.Count;
 
-            shouldFlush = nowUtc - _lastFlushUtc >= _flushInterval && _pendingFlush.Count > 0;
+            shouldFlush = nowUtc - _lastFlushUtc >= _flushInterval &&
+                          (_pendingFlush.Count > 0 || _pendingConnectionHistory.Count > 0);
         }
 
         await ExpireTimedFirewallRulesAsync(nowUtc, ct).ConfigureAwait(false);
+        await EvaluateScheduledRulesAsync(DateTime.Now, ct).ConfigureAwait(false);
 
         if (_askToConnectEnabled)
         {
@@ -1257,16 +1757,24 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
             var dailyStartUtc = localToday.ToUniversalTime();
             var dailyKey = localToday.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
+            int weekDiff = (7 + (localToday.DayOfWeek - DayOfWeek.Monday)) % 7;
+            var weekStartLocal = localToday.AddDays(-weekDiff);
+            var weeklyStartUtc = weekStartLocal.ToUniversalTime();
+            var weeklyKey = $"{ISOWeek.GetYear(localToday)}-W{ISOWeek.GetWeekOfYear(localToday):00}";
+
             var monthStartLocal = new DateTime(localToday.Year, localToday.Month, 1, 0, 0, 0, DateTimeKind.Local);
             var monthlyStartUtc = monthStartLocal.ToUniversalTime();
             var monthlyKey = localToday.ToString("yyyy-MM", CultureInfo.InvariantCulture);
 
             bool needsDaily = snapshot.Any(q => q.IsEnabled && q.Period == QuotaPeriod.Daily);
+            bool needsWeekly = snapshot.Any(q => q.IsEnabled && q.Period == QuotaPeriod.Weekly);
             bool needsMonthly = snapshot.Any(q => q.IsEnabled && q.Period == QuotaPeriod.Monthly);
 
             (long Received, long Sent) dailyGlobal = (0, 0);
+            (long Received, long Sent) weeklyGlobal = (0, 0);
             (long Received, long Sent) monthlyGlobal = (0, 0);
             Dictionary<string, long> dailyApps = new(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, long> weeklyApps = new(StringComparer.OrdinalIgnoreCase);
             Dictionary<string, long> monthlyApps = new(StringComparer.OrdinalIgnoreCase);
 
             long pendingTotal = 0;
@@ -1291,6 +1799,16 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
                 }
             }
 
+            if (needsWeekly)
+            {
+                weeklyGlobal = await _repository.GetTotalsAsync(weeklyStartUtc, nowUtc, ct).ConfigureAwait(false);
+                var apps = await _repository.GetAppUsageAsync(weeklyStartUtc, nowUtc, ct).ConfigureAwait(false);
+                foreach (var a in apps)
+                {
+                    weeklyApps[a.ExePath] = a.TotalBytes;
+                }
+            }
+
             if (needsMonthly)
             {
                 monthlyGlobal = await _repository.GetTotalsAsync(monthlyStartUtc, nowUtc, ct).ConfigureAwait(false);
@@ -1309,16 +1827,32 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
                     continue;
                 }
 
-                string periodKey = quota.Period == QuotaPeriod.Daily ? dailyKey : monthlyKey;
+                string periodKey = quota.Period switch
+                {
+                    QuotaPeriod.Weekly => weeklyKey,
+                    QuotaPeriod.Monthly => monthlyKey,
+                    _ => dailyKey
+                };
+
                 long currentBytes;
                 if (quota.IsGlobal)
                 {
-                    var dbTotals = quota.Period == QuotaPeriod.Daily ? dailyGlobal : monthlyGlobal;
+                    var dbTotals = quota.Period switch
+                    {
+                        QuotaPeriod.Weekly => weeklyGlobal,
+                        QuotaPeriod.Monthly => monthlyGlobal,
+                        _ => dailyGlobal
+                    };
                     currentBytes = dbTotals.Received + dbTotals.Sent + pendingTotal;
                 }
                 else
                 {
-                    var appMap = quota.Period == QuotaPeriod.Daily ? dailyApps : monthlyApps;
+                    var appMap = quota.Period switch
+                    {
+                        QuotaPeriod.Weekly => weeklyApps,
+                        QuotaPeriod.Monthly => monthlyApps,
+                        _ => dailyApps
+                    };
                     appMap.TryGetValue(quota.ExePath, out var dbVal);
                     pendingByExe.TryGetValue(quota.ExePath, out var pendVal);
                     currentBytes = dbVal + pendVal;
@@ -1350,20 +1884,42 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
                             ExePath = quota.IsGlobal ? null : quota.ExePath
                         }, ct).ConfigureAwait(false);
 
-                        if (quota.AutoBlockOnExceed && !quota.IsGlobal && !_firewallRules.ContainsKey(quota.ExePath))
+                        var exceedAction = quota.EffectiveExceedAction;
+                        if (exceedAction == QuotaExceedAction.AutoBlock &&
+                            !quota.IsGlobal &&
+                            !_firewallRules.ContainsKey(quota.ExePath) &&
+                            (_demoMode || _firewallController.IsAvailable))
                         {
-                            if (_demoMode || _firewallController.IsAvailable)
+                            await SetAppBlockAsync(quota.ExePath, quota.DisplayName, true, true, null, false, ct).ConfigureAwait(false);
+                            await RaiseAlertAsync(new AlertEvent
                             {
-                                await SetAppBlockAsync(quota.ExePath, quota.DisplayName, true, true, null, false, ct).ConfigureAwait(false);
-                                await RaiseAlertAsync(new AlertEvent
-                                {
-                                    Category = AlertCategory.AutoBlocked,
-                                    Severity = AlertSeverity.Critical,
-                                    Title = "App Auto-Blocked by Quota",
-                                    Message = $"{quota.DisplayName} was automatically blocked after exceeding its {quota.Period.ToString().ToLowerInvariant()} limit.",
-                                    ExePath = quota.ExePath
-                                }, ct).ConfigureAwait(false);
-                            }
+                                Category = AlertCategory.AutoBlocked,
+                                Severity = AlertSeverity.Critical,
+                                Title = "App Auto-Blocked by Quota",
+                                Message = $"{quota.DisplayName} was automatically blocked after exceeding its {quota.Period.ToString().ToLowerInvariant()} limit.",
+                                ExePath = quota.ExePath
+                            }, ct).ConfigureAwait(false);
+                        }
+                        else if (exceedAction == QuotaExceedAction.AutoThrottle &&
+                                 !quota.IsGlobal &&
+                                 (_demoMode || _throttleController.GetCapability().CanApply))
+                        {
+                            long targetCap = quota.ThrottleBytesPerSecOnExceed > 0
+                                ? quota.ThrottleBytesPerSecOnExceed
+                                : 256 * 1024L;
+                            var currentPrio = _throttleRules.TryGetValue(quota.ExePath, out var existingThrottle)
+                                ? existingThrottle.Priority
+                                : AppPriorityLevel.Normal;
+
+                            await SetAppQosAsync(quota.ExePath, quota.DisplayName, targetCap, currentPrio, ct).ConfigureAwait(false);
+                            await RaiseAlertAsync(new AlertEvent
+                            {
+                                Category = AlertCategory.AutoThrottled,
+                                Severity = AlertSeverity.Warning,
+                                Title = "App Auto-Throttled by Quota",
+                                Message = $"{quota.DisplayName} was automatically capped at {ByteFormatter.FormatSpeed(targetCap)} after exceeding its {quota.Period.ToString().ToLowerInvariant()} limit.",
+                                ExePath = quota.ExePath
+                            }, ct).ConfigureAwait(false);
                         }
                     }
                 }
@@ -1510,11 +2066,11 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
         foreach (var t in throttles)
         {
             _throttleRules[t.ExePath] = t;
-            if (!_demoMode && _throttleController.GetCapability().Status == ThrottleSupportStatus.Supported)
+            if (!_demoMode && _limiterEnabled && _throttleController.GetCapability().Status == ThrottleSupportStatus.Supported)
             {
                 try
                 {
-                    await _throttleController.SetAppThrottleAsync(t.ExePath, t.DisplayName, t.LimitBytesPerSec, ct).ConfigureAwait(false);
+                    await _throttleController.SetAppQosPolicyAsync(t.ExePath, t.DisplayName, t.LimitBytesPerSec, t.Priority, ct).ConfigureAwait(false);
                 }
                 catch
                 {
@@ -1523,21 +2079,91 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
             }
         }
 
+        _customFilters.Clear();
+        var customFilters = await _repository.GetCustomFilterRulesAsync(ct).ConfigureAwait(false);
+        var nowLocal = DateTime.Now;
+        foreach (var filter in customFilters)
+        {
+            filter.IsCurrentlyActive = ComputeFilterActiveState(filter, nowLocal);
+            _customFilters[filter.Id] = filter;
+            if (!_demoMode && _blockerEnabled && _firewallController.IsAvailable)
+            {
+                try
+                {
+                    if (filter.IsEnabled && filter.IsCurrentlyActive)
+                    {
+                        await _firewallController.ApplyCustomFilterRuleAsync(filter, ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await _firewallController.RemoveCustomFilterRuleAsync(filter.Id, ct).ConfigureAwait(false);
+                    }
+                }
+                catch
+                {
+                    // Keep engine startup resilient if individual filter rule sync fails.
+                }
+            }
+        }
+
         _unreadAlertsCount = await _repository.GetUnreadAlertCountAsync(ct).ConfigureAwait(false);
+        SyncSimulatedBlocks();
         SyncSimulatedThrottles();
         await EvaluateQuotasAsync(ct).ConfigureAwait(false);
     }
 
     private void SyncSimulatedBlocks()
     {
-        _simulatedMonitor.SetBlockedPaths(
-            _firewallRules.Values.Where(r => r.IsBlockingAny).Select(r => r.ExePath));
+        if (!_blockerEnabled)
+        {
+            _simulatedMonitor.SetBlockedPaths(Array.Empty<string>());
+            _simulatedMonitor.SetBlockedRemoteIps(Array.Empty<string>());
+            return;
+        }
+
+        var blockedPaths = new HashSet<string>(
+            _firewallRules.Values.Where(r => r.IsBlockingAny).Select(r => r.ExePath),
+            StringComparer.OrdinalIgnoreCase);
+
+        var blockedIps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var filter in _customFilters.Values)
+        {
+            if (!filter.IsEnabled || !filter.IsCurrentlyActive || filter.Action != FilterRuleAction.Block)
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(filter.ExePath) && string.IsNullOrWhiteSpace(filter.RemoteAddresses))
+            {
+                blockedPaths.Add(filter.ExePath);
+            }
+
+            if (!string.IsNullOrWhiteSpace(filter.RemoteAddresses))
+            {
+                foreach (var token in filter.RemoteAddresses.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    blockedIps.Add(token.Trim());
+                }
+            }
+        }
+
+        _simulatedMonitor.SetBlockedPaths(blockedPaths);
+        _simulatedMonitor.SetBlockedRemoteIps(blockedIps);
     }
 
     private void SyncSimulatedThrottles()
     {
+        if (!_limiterEnabled)
+        {
+            _simulatedMonitor.SetThrottles(new Dictionary<string, long>());
+            _simulatedMonitor.SetPriorities(new Dictionary<string, AppPriorityLevel>());
+            return;
+        }
+
         _simulatedMonitor.SetThrottles(
             _throttleRules.ToDictionary(k => k.Key, v => v.Value.LimitBytesPerSec, StringComparer.OrdinalIgnoreCase));
+        _simulatedMonitor.SetPriorities(
+            _throttleRules.ToDictionary(k => k.Key, v => v.Value.Priority, StringComparer.OrdinalIgnoreCase));
     }
 
     private static bool IsSyntheticExePath(string? exePath) =>
@@ -1581,5 +2207,14 @@ public sealed class TrafficTrackerEngine : IAsyncDisposable
 
         public Task ClearAllThrottlesAsync(CancellationToken ct = default) =>
             Task.CompletedTask;
+    }
+
+    private sealed class NoOpConnectionTerminator : IConnectionTerminator
+    {
+        public bool TryTerminateConnection(ActiveConnection connection, out string message)
+        {
+            message = "Socket termination is unavailable in this environment.";
+            return false;
+        }
     }
 }

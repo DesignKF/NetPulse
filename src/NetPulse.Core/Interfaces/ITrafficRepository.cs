@@ -68,4 +68,14 @@ public interface ITrafficRepository
     Task<int> GetUnreadAlertCountAsync(CancellationToken ct = default);
     Task MarkAllAlertsReadAsync(CancellationToken ct = default);
     Task ClearAlertsAsync(CancellationToken ct = default);
+
+    // Custom Filter & Scheduled Rules
+    Task<IReadOnlyList<CustomFilterRule>> GetCustomFilterRulesAsync(CancellationToken ct = default);
+    Task<long> UpsertCustomFilterRuleAsync(CustomFilterRule rule, CancellationToken ct = default);
+    Task DeleteCustomFilterRuleAsync(long ruleId, CancellationToken ct = default);
+
+    // Connection History
+    Task RecordConnectionHistoryBatchAsync(DateTime utcNow, IEnumerable<ConnectionHistoryEntry> entries, CancellationToken ct = default);
+    Task<IReadOnlyList<ConnectionHistoryEntry>> GetConnectionHistoryAsync(int limit = 500, CancellationToken ct = default);
+    Task ClearConnectionHistoryAsync(CancellationToken ct = default);
 }

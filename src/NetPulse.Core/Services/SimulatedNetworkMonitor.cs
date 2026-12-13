@@ -37,6 +37,9 @@ public sealed class SimulatedNetworkMonitor : INetworkTrafficMonitor, IConnectio
 
     private readonly ConcurrentDictionary<string, byte> _blockedExePaths = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, long> _throttledExePaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, AppPriorityLevel> _priorities = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> _blockedRemoteIps = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateTime> _terminatedConnections = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, SimulatedAppProfile> _dynamicProfiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Random _random = new();
     private double _tickCounter;
@@ -71,6 +74,37 @@ public sealed class SimulatedNetworkMonitor : INetworkTrafficMonitor, IConnectio
                 _throttledExePaths[kvp.Key] = kvp.Value;
             }
         }
+    }
+
+    public void SetPriorities(IReadOnlyDictionary<string, AppPriorityLevel> priorities)
+    {
+        _priorities.Clear();
+        foreach (var kvp in priorities)
+        {
+            if (kvp.Value != AppPriorityLevel.Normal)
+            {
+                _priorities[kvp.Key] = kvp.Value;
+            }
+        }
+    }
+
+    public void SetBlockedRemoteIps(IEnumerable<string> remoteIps)
+    {
+        _blockedRemoteIps.Clear();
+        foreach (var ip in remoteIps)
+        {
+            if (!string.IsNullOrWhiteSpace(ip))
+            {
+                _blockedRemoteIps[ip.Trim()] = 1;
+            }
+        }
+    }
+
+    public bool TerminateSimulatedConnection(ActiveConnection connection)
+    {
+        var key = BuildConnKey(connection.ExePath, connection.Protocol, connection.RemoteAddress, connection.RemotePort);
+        _terminatedConnections[key] = DateTime.UtcNow.AddSeconds(15);
+        return true;
     }
 
     public string InjectUnknownApp()
@@ -117,7 +151,8 @@ public sealed class SimulatedNetworkMonitor : INetworkTrafficMonitor, IConnectio
 
         foreach (var profile in allProfiles)
         {
-            if (_blockedExePaths.ContainsKey(profile.ExePath))
+            if (_blockedExePaths.ContainsKey(profile.ExePath) ||
+                _blockedRemoteIps.ContainsKey(profile.RemoteIp))
             {
                 continue;
             }
@@ -127,8 +162,18 @@ public sealed class SimulatedNetworkMonitor : INetworkTrafficMonitor, IConnectio
                 ? 1.6 + _random.NextDouble() * 1.4
                 : 0.8 + _random.NextDouble() * 0.4;
 
-            var down = (long)(profile.BaseDownBps * wave * burst);
-            var up = (long)(profile.BaseUpBps * wave * (0.75 + _random.NextDouble() * 0.5));
+            double priorityFactor = _priorities.TryGetValue(profile.ExePath, out var prio)
+                ? prio switch
+                {
+                    AppPriorityLevel.Low => 0.65,
+                    AppPriorityLevel.High => 1.20,
+                    AppPriorityLevel.Critical => 1.35,
+                    _ => 1.0
+                }
+                : 1.0;
+
+            var down = (long)(profile.BaseDownBps * wave * burst * priorityFactor);
+            var up = (long)(profile.BaseUpBps * wave * (0.75 + _random.NextDouble() * 0.5) * priorityFactor);
 
             if (_throttledExePaths.TryGetValue(profile.ExePath, out var limitBps) && limitBps > 0)
             {
@@ -162,51 +207,86 @@ public sealed class SimulatedNetworkMonitor : INetworkTrafficMonitor, IConnectio
 
     public IReadOnlyList<ActiveConnection> GetActiveConnections()
     {
+        var nowUtc = DateTime.UtcNow;
         var allProfiles = BaseProfiles.Concat(_dynamicProfiles.Values).ToList();
         var connections = new List<ActiveConnection>(allProfiles.Count * 2);
         var basePort = 51200;
 
         foreach (var profile in allProfiles)
         {
-            var isBlocked = _lockdownActive || _blockedExePaths.ContainsKey(profile.ExePath);
-            connections.Add(new ActiveConnection
+            var mainKey = BuildConnKey(profile.ExePath, profile.Protocol, profile.RemoteIp, profile.RemotePort);
+            if (!IsTerminated(mainKey, nowUtc))
             {
-                ProcessId = profile.Pid,
-                ProcessName = profile.ProcessName,
-                DisplayName = profile.DisplayName,
-                ExePath = profile.ExePath,
-                Protocol = profile.Protocol,
-                LocalAddress = "192.168.1.42",
-                LocalPort = basePort++,
-                RemoteAddress = profile.RemoteIp,
-                RemotePort = profile.RemotePort,
-                RemoteHostname = profile.RemoteHost,
-                State = profile.Protocol.StartsWith("UDP", StringComparison.Ordinal) ? "Active" : "ESTABLISHED",
-                IsBlocked = isBlocked
-            });
-
-            if (profile.Spiky)
-            {
+                var isBlocked = _lockdownActive ||
+                                _blockedExePaths.ContainsKey(profile.ExePath) ||
+                                _blockedRemoteIps.ContainsKey(profile.RemoteIp);
                 connections.Add(new ActiveConnection
                 {
                     ProcessId = profile.Pid,
                     ProcessName = profile.ProcessName,
                     DisplayName = profile.DisplayName,
                     ExePath = profile.ExePath,
-                    Protocol = "TCPv4",
+                    Protocol = profile.Protocol,
                     LocalAddress = "192.168.1.42",
-                    LocalPort = basePort++,
-                    RemoteAddress = "104.18.32.47",
-                    RemotePort = 443,
-                    RemoteHostname = "cloudflare-edge.net",
-                    State = isBlocked ? "SYN_SENT" : "ESTABLISHED",
+                    LocalPort = basePort,
+                    RemoteAddress = profile.RemoteIp,
+                    RemotePort = profile.RemotePort,
+                    RemoteHostname = profile.RemoteHost,
+                    State = profile.Protocol.StartsWith("UDP", StringComparison.Ordinal) ? "Active" : "ESTABLISHED",
                     IsBlocked = isBlocked
                 });
+            }
+            basePort++;
+
+            if (profile.Spiky)
+            {
+                var edgeKey = BuildConnKey(profile.ExePath, "TCPv4", "104.18.32.47", 443);
+                if (!IsTerminated(edgeKey, nowUtc))
+                {
+                    var isEdgeBlocked = _lockdownActive ||
+                                        _blockedExePaths.ContainsKey(profile.ExePath) ||
+                                        _blockedRemoteIps.ContainsKey("104.18.32.47");
+                    connections.Add(new ActiveConnection
+                    {
+                        ProcessId = profile.Pid,
+                        ProcessName = profile.ProcessName,
+                        DisplayName = profile.DisplayName,
+                        ExePath = profile.ExePath,
+                        Protocol = "TCPv4",
+                        LocalAddress = "192.168.1.42",
+                        LocalPort = basePort,
+                        RemoteAddress = "104.18.32.47",
+                        RemotePort = 443,
+                        RemoteHostname = "cloudflare-edge.net",
+                        State = isEdgeBlocked ? "SYN_SENT" : "ESTABLISHED",
+                        IsBlocked = isEdgeBlocked
+                    });
+                }
+                basePort++;
             }
         }
 
         return connections;
     }
+
+    private bool IsTerminated(string key, DateTime nowUtc)
+    {
+        if (!_terminatedConnections.TryGetValue(key, out var expiresAt))
+        {
+            return false;
+        }
+
+        if (expiresAt <= nowUtc)
+        {
+            _terminatedConnections.TryRemove(key, out _);
+            return false;
+        }
+
+        return true;
+    }
+
+    private static string BuildConnKey(string exePath, string protocol, string remoteIp, int remotePort) =>
+        $"{exePath}|{protocol}|{remoteIp}|{remotePort}";
 
     public void Dispose() => Stop();
 }

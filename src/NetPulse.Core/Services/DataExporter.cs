@@ -61,6 +61,29 @@ public static class DataExporter
     public static string ExportHistoryToJson(IEnumerable<UsageBucket> buckets) =>
         JsonSerializer.Serialize(buckets.ToList(), JsonOptions);
 
+    public static string ExportConnectionHistoryToCsv(IEnumerable<ConnectionHistoryEntry> entries)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("DisplayName,ProcessName,ExePath,Protocol,RemoteAddress,RemotePort,RemoteHostname,Zone,FirstSeenUtc,LastSeenUtc,HitCount");
+
+        foreach (var entry in entries)
+        {
+            sb.Append(EscapeCsv(entry.DisplayName)).Append(',');
+            sb.Append(EscapeCsv(entry.ProcessName)).Append(',');
+            sb.Append(EscapeCsv(entry.ExePath)).Append(',');
+            sb.Append(EscapeCsv(entry.Protocol)).Append(',');
+            sb.Append(EscapeCsv(entry.RemoteAddress)).Append(',');
+            sb.Append(entry.RemotePort.ToString(CultureInfo.InvariantCulture)).Append(',');
+            sb.Append(EscapeCsv(entry.RemoteHostname)).Append(',');
+            sb.Append(EscapeCsv(entry.ZoneLabel)).Append(',');
+            sb.Append(EscapeCsv(entry.FirstSeenUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))).Append(',');
+            sb.Append(EscapeCsv(entry.LastSeenUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))).Append(',');
+            sb.AppendLine(entry.HitCount.ToString(CultureInfo.InvariantCulture));
+        }
+
+        return sb.ToString();
+    }
+
     private static string EscapeCsv(string? value)
     {
         if (string.IsNullOrEmpty(value))

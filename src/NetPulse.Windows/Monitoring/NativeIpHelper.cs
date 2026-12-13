@@ -10,6 +10,7 @@ internal static class NativeIpHelper
     public const int TcpTableOwnerPidAll = 5;
     public const int UdpTableOwnerPid = 1;
     public const int ErrorInsufficientBuffer = 122;
+    public const uint MibTcpStateDeleteTcb = 12;
 
     [DllImport("iphlpapi.dll", SetLastError = true)]
     public static extern uint GetExtendedTcpTable(
@@ -28,6 +29,19 @@ internal static class NativeIpHelper
         int ulAf,
         int tableClass,
         uint reserved);
+
+    [DllImport("iphlpapi.dll", SetLastError = true)]
+    public static extern uint SetTcpEntry(ref MibTcpRow pTcpRow);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MibTcpRow
+    {
+        public uint State;
+        public uint LocalAddr;
+        public uint LocalPort;
+        public uint RemoteAddr;
+        public uint RemotePort;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct MibTcpRowOwnerPid
@@ -77,6 +91,12 @@ internal static class NativeIpHelper
     {
         ushort raw = (ushort)(networkOrderPort & 0xFFFF);
         return ((raw & 0xFF) << 8) | ((raw >> 8) & 0xFF);
+    }
+
+    public static uint ToNetworkPort(int hostPort)
+    {
+        ushort port = (ushort)Math.Clamp(hostPort, 0, ushort.MaxValue);
+        return (uint)(((port & 0xFF) << 8) | ((port >> 8) & 0xFF));
     }
 
     public static string ConvertIPv4(uint addr) =>

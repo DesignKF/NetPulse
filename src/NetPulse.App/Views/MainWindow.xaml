@@ -35,7 +35,7 @@
 
     <!-- Windows 11 Title Bar with Live Speed Telemetry & Panic Lockdown Switch -->
     <ui:TitleBar
-      Title="NetPulse"
+      Title="{Binding ViewModel.ApplicationTitle, Mode=OneWay}"
       Grid.Row="0"
       Icon="pack://application:,,,/Assets/NetPulseIcon.png"
     >

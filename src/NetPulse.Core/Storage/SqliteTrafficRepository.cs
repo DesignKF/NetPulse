@@ -100,6 +100,8 @@ public sealed class SqliteTrafficRepository : ITrafficRepository, IDisposable
                     limit_bytes INTEGER NOT NULL,
                     warn_percent INTEGER NOT NULL DEFAULT 80,
                     auto_block INTEGER NOT NULL DEFAULT 0,
+                    exceed_action INTEGER NOT NULL DEFAULT 0,
+                    throttle_bps INTEGER NOT NULL DEFAULT 262144,
                     is_enabled INTEGER NOT NULL DEFAULT 1,
                     last_warned_period_key TEXT NULL,
                     last_exceeded_period_key TEXT NULL,
@@ -118,6 +120,7 @@ public sealed class SqliteTrafficRepository : ITrafficRepository, IDisposable
                     exe_path TEXT PRIMARY KEY COLLATE NOCASE,
                     display_name TEXT NOT NULL,
                     limit_bps INTEGER NOT NULL,
+                    priority INTEGER NOT NULL DEFAULT 0,
                     created_utc TEXT NOT NULL
                 );
 
@@ -134,10 +137,48 @@ public sealed class SqliteTrafficRepository : ITrafficRepository, IDisposable
 
                 CREATE INDEX IF NOT EXISTS idx_alert_events_time
                     ON alert_events(timestamp_utc DESC);
+
+                CREATE TABLE IF NOT EXISTS custom_filter_rules (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    exe_path TEXT NOT NULL DEFAULT '' COLLATE NOCASE,
+                    display_name TEXT NOT NULL DEFAULT 'All Applications',
+                    remote_addresses TEXT NOT NULL DEFAULT '',
+                    remote_ports TEXT NOT NULL DEFAULT '',
+                    protocol INTEGER NOT NULL DEFAULT 0,
+                    zone INTEGER NOT NULL DEFAULT 0,
+                    direction INTEGER NOT NULL DEFAULT 0,
+                    action INTEGER NOT NULL DEFAULT 0,
+                    is_enabled INTEGER NOT NULL DEFAULT 1,
+                    schedule_enabled INTEGER NOT NULL DEFAULT 0,
+                    schedule_days INTEGER NOT NULL DEFAULT 127,
+                    schedule_start_min INTEGER NOT NULL DEFAULT 0,
+                    schedule_end_min INTEGER NOT NULL DEFAULT 1439,
+                    created_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS connection_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    exe_path TEXT NOT NULL COLLATE NOCASE,
+                    process_name TEXT NOT NULL,
+                    display_name TEXT NOT NULL,
+                    protocol TEXT NOT NULL,
+                    remote_address TEXT NOT NULL COLLATE NOCASE,
+                    remote_port INTEGER NOT NULL,
+                    remote_hostname TEXT NOT NULL DEFAULT '',
+                    zone INTEGER NOT NULL DEFAULT 0,
+                    first_seen_utc TEXT NOT NULL,
+                    last_seen_utc TEXT NOT NULL,
+                    hit_count INTEGER NOT NULL DEFAULT 1,
+                    UNIQUE (exe_path, protocol, remote_address, remote_port)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_connection_history_last_seen
+                    ON connection_history(last_seen_utc DESC);
                 """;
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
 
-            await EnsureFirewallColumnsAsync(conn, ct).ConfigureAwait(false);
+            await EnsureSchemaMigrationsAsync(conn, ct).ConfigureAwait(false);
 
             _initialized = true;
         }
@@ -690,7 +731,7 @@ public sealed class SqliteTrafficRepository : ITrafficRepository, IDisposable
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 SELECT id, exe_path, display_name, period, limit_bytes, warn_percent, auto_block, is_enabled,
-                       last_warned_period_key, last_exceeded_period_key, created_utc
+                       last_warned_period_key, last_exceeded_period_key, created_utc, exceed_action, throttle_bps
                 FROM data_quotas
                 ORDER BY CASE WHEN length(exe_path) = 0 THEN 0 ELSE 1 END, display_name ASC;
                 """;
@@ -703,6 +744,13 @@ public sealed class SqliteTrafficRepository : ITrafficRepository, IDisposable
                     ? dt
                     : DateTime.UtcNow;
 
+                bool autoBlock = reader.GetInt64(6) != 0;
+                var exceedAction = (QuotaExceedAction)reader.GetInt32(11);
+                if (exceedAction == QuotaExceedAction.AlertOnly && autoBlock)
+                {
+                    exceedAction = QuotaExceedAction.AutoBlock;
+                }
+
                 list.Add(new DataQuota
                 {
                     Id = reader.GetInt64(0),
@@ -711,7 +759,9 @@ public sealed class SqliteTrafficRepository : ITrafficRepository, IDisposable
                     Period = (QuotaPeriod)reader.GetInt32(3),
                     LimitBytes = reader.GetInt64(4),
                     WarnPercent = reader.GetInt32(5),
-                    AutoBlockOnExceed = reader.GetInt64(6) != 0,
+                    AutoBlockOnExceed = autoBlock,
+                    ExceedAction = exceedAction,
+                    ThrottleBytesPerSecOnExceed = reader.GetInt64(12),
                     IsEnabled = reader.GetInt64(7) != 0,
                     LastWarnedPeriodKey = reader.IsDBNull(8) ? null : reader.GetString(8),
                     LastExceededPeriodKey = reader.IsDBNull(9) ? null : reader.GetString(9),
@@ -731,6 +781,10 @@ public sealed class SqliteTrafficRepository : ITrafficRepository, IDisposable
     {
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
 
+        var effectiveAction = quota.EffectiveExceedAction;
+        quota.ExceedAction = effectiveAction;
+        quota.AutoBlockOnExceed = effectiveAction == QuotaExceedAction.AutoBlock;
+
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -738,11 +792,11 @@ public sealed class SqliteTrafficRepository : ITrafficRepository, IDisposable
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 INSERT INTO data_quotas (
-                    exe_path, display_name, period, limit_bytes, warn_percent, auto_block, is_enabled,
+                    exe_path, display_name, period, limit_bytes, warn_percent, auto_block, exceed_action, throttle_bps, is_enabled,
                     last_warned_period_key, last_exceeded_period_key, created_utc
                 )
                 VALUES (
-                    $exe_path, $display_name, $period, $limit_bytes, $warn_percent, $auto_block, $is_enabled,
+                    $exe_path, $display_name, $period, $limit_bytes, $warn_percent, $auto_block, $exceed_action, $throttle_bps, $is_enabled,
                     $warned_key, $exceeded_key, $created_utc
                 )
                 ON CONFLICT(exe_path, period) DO UPDATE SET
@@ -750,6 +804,8 @@ public sealed class SqliteTrafficRepository : ITrafficRepository, IDisposable
                     limit_bytes = excluded.limit_bytes,
                     warn_percent = excluded.warn_percent,
                     auto_block = excluded.auto_block,
+                    exceed_action = excluded.exceed_action,
+                    throttle_bps = excluded.throttle_bps,
                     is_enabled = excluded.is_enabled
                 RETURNING id;
                 """;
@@ -758,7 +814,9 @@ public sealed class SqliteTrafficRepository : ITrafficRepository, IDisposable
             cmd.Parameters.AddWithValue("$period", (int)quota.Period);
             cmd.Parameters.AddWithValue("$limit_bytes", quota.LimitBytes);
             cmd.Parameters.AddWithValue("$warn_percent", quota.WarnPercent);
-            cmd.Parameters.AddWithValue("$auto_block", quota.AutoBlockOnExceed ? 1 : 0);
+            cmd.Parameters.AddWithValue("$auto_block", effectiveAction == QuotaExceedAction.AutoBlock ? 1 : 0);
+            cmd.Parameters.AddWithValue("$exceed_action", (int)effectiveAction);
+            cmd.Parameters.AddWithValue("$throttle_bps", quota.ThrottleBytesPerSecOnExceed);
             cmd.Parameters.AddWithValue("$is_enabled", quota.IsEnabled ? 1 : 0);
             cmd.Parameters.AddWithValue("$warned_key", (object?)quota.LastWarnedPeriodKey ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$exceeded_key", (object?)quota.LastExceededPeriodKey ?? DBNull.Value);
@@ -912,7 +970,7 @@ public sealed class SqliteTrafficRepository : ITrafficRepository, IDisposable
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT exe_path, display_name, limit_bps, created_utc FROM throttle_rules ORDER BY display_name ASC;";
+            cmd.CommandText = "SELECT exe_path, display_name, limit_bps, created_utc, priority FROM throttle_rules ORDER BY display_name ASC;";
 
             var list = new List<AppThrottleRule>();
             await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -927,7 +985,8 @@ public sealed class SqliteTrafficRepository : ITrafficRepository, IDisposable
                     ExePath = reader.GetString(0),
                     DisplayName = reader.GetString(1),
                     LimitBytesPerSec = reader.GetInt64(2),
-                    CreatedUtc = created
+                    CreatedUtc = created,
+                    Priority = (AppPriorityLevel)reader.GetInt32(4)
                 });
             }
             return list;
@@ -947,7 +1006,7 @@ public sealed class SqliteTrafficRepository : ITrafficRepository, IDisposable
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
-            if (rule.LimitBytesPerSec <= 0)
+            if (!rule.HasAnyPolicy)
             {
                 cmd.CommandText = "DELETE FROM throttle_rules WHERE exe_path = $exe_path;";
                 cmd.Parameters.AddWithValue("$exe_path", rule.ExePath);
@@ -956,15 +1015,17 @@ public sealed class SqliteTrafficRepository : ITrafficRepository, IDisposable
             }
 
             cmd.CommandText = """
-                INSERT INTO throttle_rules (exe_path, display_name, limit_bps, created_utc)
-                VALUES ($exe_path, $display_name, $limit_bps, $created_utc)
+                INSERT INTO throttle_rules (exe_path, display_name, limit_bps, priority, created_utc)
+                VALUES ($exe_path, $display_name, $limit_bps, $priority, $created_utc)
                 ON CONFLICT(exe_path) DO UPDATE SET
                     display_name = excluded.display_name,
-                    limit_bps = excluded.limit_bps;
+                    limit_bps = excluded.limit_bps,
+                    priority = excluded.priority;
                 """;
             cmd.Parameters.AddWithValue("$exe_path", rule.ExePath);
             cmd.Parameters.AddWithValue("$display_name", rule.DisplayName);
             cmd.Parameters.AddWithValue("$limit_bps", rule.LimitBytesPerSec);
+            cmd.Parameters.AddWithValue("$priority", (int)rule.Priority);
             cmd.Parameters.AddWithValue("$created_utc", rule.CreatedUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
@@ -1124,32 +1185,362 @@ public sealed class SqliteTrafficRepository : ITrafficRepository, IDisposable
         }
     }
 
-    private static async Task EnsureFirewallColumnsAsync(SqliteConnection conn, CancellationToken ct)
+    public async Task<IReadOnlyList<CustomFilterRule>> GetCustomFilterRulesAsync(CancellationToken ct = default)
     {
-        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        await using (var info = conn.CreateCommand())
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            info.CommandText = "PRAGMA table_info(firewall_rules);";
-            await using var reader = await info.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT id, name, exe_path, display_name, remote_addresses, remote_ports,
+                       protocol, zone, direction, action, is_enabled,
+                       schedule_enabled, schedule_days, schedule_start_min, schedule_end_min, created_utc
+                FROM custom_filter_rules
+                ORDER BY id DESC;
+                """;
+
+            var list = new List<CustomFilterRule>();
+            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
-                existing.Add(reader.GetString(1));
+                var created = DateTime.TryParse(reader.GetString(15), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dt)
+                    ? dt
+                    : DateTime.UtcNow;
+
+                list.Add(new CustomFilterRule
+                {
+                    Id = reader.GetInt64(0),
+                    Name = reader.GetString(1),
+                    ExePath = reader.GetString(2),
+                    DisplayName = reader.GetString(3),
+                    RemoteAddresses = reader.GetString(4),
+                    RemotePorts = reader.GetString(5),
+                    Protocol = (FilterRuleProtocol)reader.GetInt32(6),
+                    Zone = (NetworkZone)reader.GetInt32(7),
+                    Direction = (FilterRuleDirection)reader.GetInt32(8),
+                    Action = (FilterRuleAction)reader.GetInt32(9),
+                    IsEnabled = reader.GetInt64(10) != 0,
+                    ScheduleEnabled = reader.GetInt64(11) != 0,
+                    ScheduleDays = (ScheduleDays)reader.GetInt32(12),
+                    ScheduleStartMinutes = reader.GetInt32(13),
+                    ScheduleEndMinutes = reader.GetInt32(14),
+                    CreatedUtc = created
+                });
             }
+            return list;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<long> UpsertCustomFilterRuleAsync(CustomFilterRule rule, CancellationToken ct = default)
+    {
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+
+            if (rule.Id > 0)
+            {
+                await using var updateCmd = conn.CreateCommand();
+                updateCmd.CommandText = """
+                    UPDATE custom_filter_rules
+                    SET name = $name,
+                        exe_path = $exe_path,
+                        display_name = $display_name,
+                        remote_addresses = $remote_addresses,
+                        remote_ports = $remote_ports,
+                        protocol = $protocol,
+                        zone = $zone,
+                        direction = $direction,
+                        action = $action,
+                        is_enabled = $is_enabled,
+                        schedule_enabled = $schedule_enabled,
+                        schedule_days = $schedule_days,
+                        schedule_start_min = $schedule_start_min,
+                        schedule_end_min = $schedule_end_min
+                    WHERE id = $id;
+                    """;
+                BindFilterParameters(updateCmd, rule);
+                updateCmd.Parameters.AddWithValue("$id", rule.Id);
+                int affected = await updateCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                if (affected > 0)
+                {
+                    return rule.Id;
+                }
+            }
+
+            await using var insertCmd = conn.CreateCommand();
+            insertCmd.CommandText = """
+                INSERT INTO custom_filter_rules (
+                    name, exe_path, display_name, remote_addresses, remote_ports,
+                    protocol, zone, direction, action, is_enabled,
+                    schedule_enabled, schedule_days, schedule_start_min, schedule_end_min, created_utc
+                )
+                VALUES (
+                    $name, $exe_path, $display_name, $remote_addresses, $remote_ports,
+                    $protocol, $zone, $direction, $action, $is_enabled,
+                    $schedule_enabled, $schedule_days, $schedule_start_min, $schedule_end_min, $created_utc
+                )
+                RETURNING id;
+                """;
+            BindFilterParameters(insertCmd, rule);
+            insertCmd.Parameters.AddWithValue("$created_utc", rule.CreatedUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+
+            var id = Convert.ToInt64(await insertCmd.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
+            rule.Id = id;
+            return id;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task DeleteCustomFilterRuleAsync(long ruleId, CancellationToken ct = default)
+    {
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM custom_filter_rules WHERE id = $id;";
+            cmd.Parameters.AddWithValue("$id", ruleId);
+            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task RecordConnectionHistoryBatchAsync(
+        DateTime utcNow,
+        IEnumerable<ConnectionHistoryEntry> entries,
+        CancellationToken ct = default)
+    {
+        var list = entries
+            .Where(e => !string.IsNullOrWhiteSpace(e.ExePath) &&
+                        !string.IsNullOrWhiteSpace(e.RemoteAddress) &&
+                        e.RemoteAddress != "*")
+            .ToList();
+        if (list.Count == 0)
+        {
+            return;
         }
 
-        if (!existing.Contains("expires_at_utc"))
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        var utcIso = (utcNow.Kind == DateTimeKind.Utc ? utcNow : utcNow.ToUniversalTime())
+            .ToString("O", CultureInfo.InvariantCulture);
+
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            await using var alter = conn.CreateCommand();
-            alter.CommandText = "ALTER TABLE firewall_rules ADD COLUMN expires_at_utc TEXT NULL;";
-            await alter.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO connection_history (
+                    exe_path, process_name, display_name, protocol,
+                    remote_address, remote_port, remote_hostname, zone,
+                    first_seen_utc, last_seen_utc, hit_count
+                )
+                VALUES (
+                    $exe_path, $process_name, $display_name, $protocol,
+                    $remote_address, $remote_port, $remote_hostname, $zone,
+                    $first_seen, $last_seen, $hits
+                )
+                ON CONFLICT(exe_path, protocol, remote_address, remote_port) DO UPDATE SET
+                    process_name = CASE WHEN length(excluded.process_name) > 0 THEN excluded.process_name ELSE connection_history.process_name END,
+                    display_name = CASE WHEN length(excluded.display_name) > 0 THEN excluded.display_name ELSE connection_history.display_name END,
+                    remote_hostname = CASE WHEN length(excluded.remote_hostname) > 0 AND excluded.remote_hostname <> excluded.remote_address THEN excluded.remote_hostname ELSE connection_history.remote_hostname END,
+                    zone = excluded.zone,
+                    last_seen_utc = excluded.last_seen_utc,
+                    hit_count = connection_history.hit_count + excluded.hit_count;
+                """;
+            var pExe = cmd.Parameters.Add("$exe_path", SqliteType.Text);
+            var pProc = cmd.Parameters.Add("$process_name", SqliteType.Text);
+            var pDisp = cmd.Parameters.Add("$display_name", SqliteType.Text);
+            var pProto = cmd.Parameters.Add("$protocol", SqliteType.Text);
+            var pAddr = cmd.Parameters.Add("$remote_address", SqliteType.Text);
+            var pPort = cmd.Parameters.Add("$remote_port", SqliteType.Integer);
+            var pHost = cmd.Parameters.Add("$remote_hostname", SqliteType.Text);
+            var pZone = cmd.Parameters.Add("$zone", SqliteType.Integer);
+            var pFirst = cmd.Parameters.Add("$first_seen", SqliteType.Text);
+            var pLast = cmd.Parameters.Add("$last_seen", SqliteType.Text);
+            var pHits = cmd.Parameters.Add("$hits", SqliteType.Integer);
+
+            foreach (var item in list)
+            {
+                pExe.Value = item.ExePath;
+                pProc.Value = item.ProcessName ?? string.Empty;
+                pDisp.Value = item.DisplayName ?? item.ProcessName ?? string.Empty;
+                pProto.Value = item.Protocol ?? "TCPv4";
+                pAddr.Value = item.RemoteAddress;
+                pPort.Value = item.RemotePort;
+                pHost.Value = item.RemoteHostname ?? string.Empty;
+                pZone.Value = (int)item.Zone;
+                pFirst.Value = item.FirstSeenUtc != default
+                    ? item.FirstSeenUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)
+                    : utcIso;
+                pLast.Value = item.LastSeenUtc != default
+                    ? item.LastSeenUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)
+                    : utcIso;
+                pHits.Value = Math.Max(1L, item.HitCount);
+                await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<IReadOnlyList<ConnectionHistoryEntry>> GetConnectionHistoryAsync(int limit = 500, CancellationToken ct = default)
+    {
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT id, exe_path, process_name, display_name, protocol,
+                       remote_address, remote_port, remote_hostname, zone,
+                       first_seen_utc, last_seen_utc, hit_count
+                FROM connection_history
+                ORDER BY last_seen_utc DESC
+                LIMIT $limit;
+                """;
+            cmd.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 5000));
+
+            var list = new List<ConnectionHistoryEntry>();
+            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var firstSeen = DateTime.TryParse(reader.GetString(9), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var fdt)
+                    ? fdt
+                    : DateTime.UtcNow;
+                var lastSeen = DateTime.TryParse(reader.GetString(10), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var ldt)
+                    ? ldt
+                    : DateTime.UtcNow;
+
+                list.Add(new ConnectionHistoryEntry
+                {
+                    Id = reader.GetInt64(0),
+                    ExePath = reader.GetString(1),
+                    ProcessName = reader.GetString(2),
+                    DisplayName = reader.GetString(3),
+                    Protocol = reader.GetString(4),
+                    RemoteAddress = reader.GetString(5),
+                    RemotePort = reader.GetInt32(6),
+                    RemoteHostname = reader.GetString(7),
+                    Zone = (NetworkZone)reader.GetInt32(8),
+                    FirstSeenUtc = firstSeen,
+                    LastSeenUtc = lastSeen,
+                    HitCount = reader.GetInt64(11)
+                });
+            }
+            return list;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task ClearConnectionHistoryAsync(CancellationToken ct = default)
+    {
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM connection_history;";
+            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private static void BindFilterParameters(SqliteCommand cmd, CustomFilterRule rule)
+    {
+        cmd.Parameters.AddWithValue("$name", string.IsNullOrWhiteSpace(rule.Name) ? "Custom Filter" : rule.Name.Trim());
+        cmd.Parameters.AddWithValue("$exe_path", rule.ExePath ?? string.Empty);
+        cmd.Parameters.AddWithValue("$display_name", string.IsNullOrWhiteSpace(rule.DisplayName) ? "All Applications" : rule.DisplayName);
+        cmd.Parameters.AddWithValue("$remote_addresses", rule.RemoteAddresses?.Trim() ?? string.Empty);
+        cmd.Parameters.AddWithValue("$remote_ports", rule.RemotePorts?.Trim() ?? string.Empty);
+        cmd.Parameters.AddWithValue("$protocol", (int)rule.Protocol);
+        cmd.Parameters.AddWithValue("$zone", (int)rule.Zone);
+        cmd.Parameters.AddWithValue("$direction", (int)rule.Direction);
+        cmd.Parameters.AddWithValue("$action", (int)rule.Action);
+        cmd.Parameters.AddWithValue("$is_enabled", rule.IsEnabled ? 1 : 0);
+        cmd.Parameters.AddWithValue("$schedule_enabled", rule.ScheduleEnabled ? 1 : 0);
+        cmd.Parameters.AddWithValue("$schedule_days", (int)rule.ScheduleDays);
+        cmd.Parameters.AddWithValue("$schedule_start_min", Math.Clamp(rule.ScheduleStartMinutes, 0, 1439));
+        cmd.Parameters.AddWithValue("$schedule_end_min", Math.Clamp(rule.ScheduleEndMinutes, 0, 1439));
+    }
+
+    private static async Task EnsureSchemaMigrationsAsync(SqliteConnection conn, CancellationToken ct)
+    {
+        var fwCols = await GetColumnNamesAsync(conn, "firewall_rules", ct).ConfigureAwait(false);
+        await AddColumnIfMissingAsync(conn, fwCols, "firewall_rules", "expires_at_utc", "TEXT NULL", ct).ConfigureAwait(false);
+        await AddColumnIfMissingAsync(conn, fwCols, "firewall_rules", "until_restart", "INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
+
+        var throttleCols = await GetColumnNamesAsync(conn, "throttle_rules", ct).ConfigureAwait(false);
+        await AddColumnIfMissingAsync(conn, throttleCols, "throttle_rules", "priority", "INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
+
+        var quotaCols = await GetColumnNamesAsync(conn, "data_quotas", ct).ConfigureAwait(false);
+        await AddColumnIfMissingAsync(conn, quotaCols, "data_quotas", "exceed_action", "INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
+        await AddColumnIfMissingAsync(conn, quotaCols, "data_quotas", "throttle_bps", "INTEGER NOT NULL DEFAULT 262144", ct).ConfigureAwait(false);
+    }
+
+    private static async Task<HashSet<string>> GetColumnNamesAsync(SqliteConnection conn, string tableName, CancellationToken ct)
+    {
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using var info = conn.CreateCommand();
+        info.CommandText = $"PRAGMA table_info({tableName});";
+        await using var reader = await info.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            existing.Add(reader.GetString(1));
+        }
+        return existing;
+    }
+
+    private static async Task AddColumnIfMissingAsync(
+        SqliteConnection conn,
+        HashSet<string> existingCols,
+        string tableName,
+        string columnName,
+        string columnDef,
+        CancellationToken ct)
+    {
+        if (existingCols.Contains(columnName))
+        {
+            return;
         }
 
-        if (!existing.Contains("until_restart"))
-        {
-            await using var alter = conn.CreateCommand();
-            alter.CommandText = "ALTER TABLE firewall_rules ADD COLUMN until_restart INTEGER NOT NULL DEFAULT 0;";
-            await alter.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        }
+        await using var alter = conn.CreateCommand();
+        alter.CommandText = $"ALTER TABLE {tableName} ADD COLUMN {columnName} {columnDef};";
+        await alter.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     public static string FormatBucketKey(BucketGranularity granularity, DateTime utcTime)

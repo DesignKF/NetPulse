@@ -61,15 +61,24 @@ public sealed partial class AlertsViewModel : ObservableObject, INavigationAware
     private int _newQuotaWarnPercent = 80;
 
     [ObservableProperty]
-    private bool _newQuotaAutoBlock = true;
+    private QuotaExceedActionOption _selectedExceedActionOption;
 
     public IReadOnlyList<QuotaPeriodOption> QuotaPeriodOptions { get; } =
     [
         new(QuotaPeriod.Daily, "Daily"),
+        new(QuotaPeriod.Weekly, "Weekly"),
         new(QuotaPeriod.Monthly, "Monthly")
     ];
 
     public IReadOnlyList<string> QuotaUnitOptions { get; } = ["MB", "GB"];
+
+    public IReadOnlyList<QuotaExceedActionOption> QuotaExceedActionOptions { get; } =
+    [
+        new("alert", "Alert Only", QuotaExceedAction.AlertOnly, 0),
+        new("throttle256k", "Auto-Throttle (256 KB/s)", QuotaExceedAction.AutoThrottle, 256 * 1024L),
+        new("throttle1m", "Auto-Throttle (1 MB/s)", QuotaExceedAction.AutoThrottle, 1024 * 1024L),
+        new("block", "Auto-Block App", QuotaExceedAction.AutoBlock, 0)
+    ];
 
     public AlertsViewModel(
         TrafficTrackerEngine trackerEngine,
@@ -82,6 +91,7 @@ public sealed partial class AlertsViewModel : ObservableObject, INavigationAware
 
         QuotaTargets = [new QuotaTargetOption(string.Empty, "Global (All System Traffic)")];
         SelectedQuotaTarget = QuotaTargets[0];
+        _selectedExceedActionOption = QuotaExceedActionOptions[3]; // Auto-Block App default
 
         _trackerEngine.TickUpdated += OnEngineTickUpdated;
         _trackerEngine.AlertRaised += OnEngineAlertRaised;
@@ -132,6 +142,9 @@ public sealed partial class AlertsViewModel : ObservableObject, INavigationAware
 
         var target = SelectedQuotaTarget ?? new QuotaTargetOption(string.Empty, "Global (All System Traffic)");
         bool isGlobal = string.IsNullOrWhiteSpace(target.ExePath);
+        var chosenAction = isGlobal
+            ? QuotaExceedAction.AlertOnly
+            : SelectedExceedActionOption.Action;
 
         var quota = new DataQuota
         {
@@ -140,7 +153,11 @@ public sealed partial class AlertsViewModel : ObservableObject, INavigationAware
             Period = NewQuotaPeriod,
             LimitBytes = limitBytes,
             WarnPercent = Math.Clamp(NewQuotaWarnPercent, 10, 99),
-            AutoBlockOnExceed = !isGlobal && NewQuotaAutoBlock,
+            AutoBlockOnExceed = chosenAction == QuotaExceedAction.AutoBlock,
+            ExceedAction = chosenAction,
+            ThrottleBytesPerSecOnExceed = SelectedExceedActionOption.ThrottleBytesPerSec > 0
+                ? SelectedExceedActionOption.ThrottleBytesPerSec
+                : 256 * 1024L,
             IsEnabled = true,
             CreatedUtc = DateTime.UtcNow
         };
@@ -306,7 +323,14 @@ public sealed partial class AlertsViewModel : ObservableObject, INavigationAware
                     ProgressValue = Math.Clamp(q.PercentUsed, 0, 100),
                     PercentText = $"{q.PercentUsed:0.#}%",
                     UsageSummaryText = $"{ByteFormatter.FormatBytes(q.CurrentBytes)} / {ByteFormatter.FormatBytes(q.LimitBytes)}",
-                    AutoBlockText = q.AutoBlockOnExceed && !q.IsGlobal ? "Auto-Block Enabled" : "Alert Only",
+                    AutoBlockText = q.IsGlobal
+                        ? "Alert Only"
+                        : q.EffectiveExceedAction switch
+                        {
+                            QuotaExceedAction.AutoBlock => "Auto-Block Enabled",
+                            QuotaExceedAction.AutoThrottle => $"Auto-Throttle ({ByteFormatter.FormatSpeed(q.ThrottleBytesPerSecOnExceed)})",
+                            _ => "Alert Only"
+                        },
                     IsEnabled = q.IsEnabled,
                     Status = q.Status
                 })
@@ -335,6 +359,7 @@ public sealed partial class AlertsViewModel : ObservableObject, INavigationAware
 
     public sealed record QuotaTargetOption(string ExePath, string DisplayName);
     public sealed record QuotaPeriodOption(QuotaPeriod Value, string Label);
+    public sealed record QuotaExceedActionOption(string Id, string Label, QuotaExceedAction Action, long ThrottleBytesPerSec);
 }
 
 public sealed class PendingPromptRowViewModel

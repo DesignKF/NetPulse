@@ -20,6 +20,7 @@ public sealed class AppTrafficSummary
     public DateTime? BlockExpiresAtUtc { get; set; }
     public bool BlockUntilRestart { get; set; }
     public long ThrottleLimitBytesPerSec { get; set; }
+    public AppPriorityLevel Priority { get; set; } = AppPriorityLevel.Normal;
     public DateTime LastSeenUtc { get; set; }
     public double UsageSharePercent { get; set; }
     public IReadOnlyList<long> SparklineSamples { get; set; } = Array.Empty<long>();

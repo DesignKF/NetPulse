@@ -28,7 +28,7 @@ public sealed class RegistryStartupManager : IStartupManager
         return HasLegacyRegistryRunEntry();
     }
 
-    public void SetEnabled(bool enabled, string executablePath)
+    public void SetEnabled(bool enabled, string executablePath, string? arguments = null)
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -44,12 +44,12 @@ public sealed class RegistryStartupManager : IStartupManager
 
             if (ElevationHelper.IsAdministrator())
             {
-                RegisterElevatedScheduledTask(executablePath);
+                RegisterElevatedScheduledTask(executablePath, arguments);
                 RemoveLegacyRegistryRunEntry();
             }
             else
             {
-                SetLegacyRegistryRunEntry(executablePath);
+                SetLegacyRegistryRunEntry(executablePath, arguments);
             }
         }
         else
@@ -65,10 +65,10 @@ public sealed class RegistryStartupManager : IStartupManager
         return exitCode == 0;
     }
 
-    private static void RegisterElevatedScheduledTask(string executablePath)
+    private static void RegisterElevatedScheduledTask(string executablePath, string? arguments)
     {
         var userSid = GetCurrentUserSid();
-        var xml = StartupTaskXmlBuilder.BuildLogonTaskXml(executablePath, userSid);
+        var xml = StartupTaskXmlBuilder.BuildLogonTaskXml(executablePath, userSid, arguments);
         var tempXmlPath = Path.Combine(Path.GetTempPath(), $"netpulse-task-{Guid.NewGuid():N}.xml");
 
         try
@@ -130,11 +130,14 @@ public sealed class RegistryStartupManager : IStartupManager
         }
     }
 
-    private static void SetLegacyRegistryRunEntry(string executablePath)
+    private static void SetLegacyRegistryRunEntry(string executablePath, string? arguments)
     {
         using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true)
             ?? Registry.CurrentUser.CreateSubKey(RunKeyPath, writable: true);
-        key?.SetValue(AppValueName, $"\"{executablePath}\"", RegistryValueKind.String);
+        var value = string.IsNullOrWhiteSpace(arguments)
+            ? $"\"{executablePath}\""
+            : $"\"{executablePath}\" {arguments.Trim()}";
+        key?.SetValue(AppValueName, value, RegistryValueKind.String);
     }
 
     private static void RemoveLegacyRegistryRunEntry()

@@ -12,6 +12,7 @@ public sealed class GitHubUpdateService : IUpdateService
     private readonly ISettingsService _settingsService;
     private readonly HttpClient _httpClient;
     private readonly string _updatesDirectory;
+    private readonly bool _preferInstaller;
 
     public string CurrentVersion { get; }
 
@@ -19,11 +20,13 @@ public sealed class GitHubUpdateService : IUpdateService
         string currentVersion,
         ISettingsService settingsService,
         HttpClient? httpClient = null,
-        string? updatesDirectory = null)
+        string? updatesDirectory = null,
+        bool preferInstaller = false)
     {
         CurrentVersion = NormalizeVersionString(currentVersion);
         _settingsService = settingsService;
         _httpClient = httpClient ?? CreateDefaultHttpClient();
+        _preferInstaller = preferInstaller;
         _updatesDirectory = string.IsNullOrWhiteSpace(updatesDirectory)
             ? Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -90,11 +93,13 @@ public sealed class GitHubUpdateService : IUpdateService
             string? exeUrl = null;
             string? exeName = null;
             long exeSize = 0;
+            UpdateAssetKind assetKind = UpdateAssetKind.StandaloneExecutable;
             string? shaUrl = null;
 
             if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
             {
-                var exeAssets = new List<(string Name, string Url, long Size)>();
+                var setupAssets = new List<(string Name, string Url, long Size)>();
+                var standaloneAssets = new List<(string Name, string Url, long Size)>();
                 var shaAssets = new List<(string Name, string Url)>();
 
                 foreach (var asset in assetsEl.EnumerateArray())
@@ -105,7 +110,14 @@ public sealed class GitHubUpdateService : IUpdateService
 
                     if (aName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(aUrl))
                     {
-                        exeAssets.Add((aName, aUrl, aSize));
+                        if (aName.Contains("Setup", StringComparison.OrdinalIgnoreCase))
+                        {
+                            setupAssets.Add((aName, aUrl, aSize));
+                        }
+                        else
+                        {
+                            standaloneAssets.Add((aName, aUrl, aSize));
+                        }
                     }
                     else if (aName.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(aUrl))
                     {
@@ -113,24 +125,40 @@ public sealed class GitHubUpdateService : IUpdateService
                     }
                 }
 
-                var preferredExe = exeAssets.FirstOrDefault(a =>
-                    a.Name.Contains("win-x64", StringComparison.OrdinalIgnoreCase));
-                if (string.IsNullOrEmpty(preferredExe.Url))
+                (string Name, string Url, long Size) chosen = default;
+                if (_preferInstaller && setupAssets.Count > 0)
                 {
-                    preferredExe = exeAssets.FirstOrDefault();
+                    chosen = setupAssets.FirstOrDefault(a =>
+                        a.Name.Contains("win-x64", StringComparison.OrdinalIgnoreCase));
+                    if (string.IsNullOrEmpty(chosen.Url))
+                    {
+                        chosen = setupAssets.FirstOrDefault();
+                    }
+                    assetKind = UpdateAssetKind.InstallerExecutable;
+                }
+                else
+                {
+                    chosen = standaloneAssets.FirstOrDefault(a =>
+                        a.Name.Contains("win-x64", StringComparison.OrdinalIgnoreCase));
+                    if (string.IsNullOrEmpty(chosen.Url))
+                    {
+                        chosen = standaloneAssets.FirstOrDefault();
+                    }
+                    assetKind = UpdateAssetKind.StandaloneExecutable;
                 }
 
-                if (!string.IsNullOrEmpty(preferredExe.Url))
+                if (!string.IsNullOrEmpty(chosen.Url))
                 {
-                    exeName = preferredExe.Name;
-                    exeUrl = preferredExe.Url;
-                    exeSize = preferredExe.Size;
+                    exeName = chosen.Name;
+                    exeUrl = chosen.Url;
+                    exeSize = chosen.Size;
 
                     var matchingSha = shaAssets.FirstOrDefault(s =>
                         s.Name.StartsWith(exeName, StringComparison.OrdinalIgnoreCase));
                     if (string.IsNullOrEmpty(matchingSha.Url))
                     {
-                        matchingSha = shaAssets.FirstOrDefault();
+                        matchingSha = shaAssets.FirstOrDefault(s =>
+                            string.Equals(s.Name, $"{exeName}.sha256", StringComparison.OrdinalIgnoreCase));
                     }
                     shaUrl = string.IsNullOrEmpty(matchingSha.Url) ? null : matchingSha.Url;
                 }
@@ -150,6 +178,7 @@ public sealed class GitHubUpdateService : IUpdateService
                 AssetDownloadUrl = exeUrl,
                 AssetFileName = exeName,
                 AssetSizeBytes = exeSize,
+                AssetKind = assetKind,
                 ChecksumDownloadUrl = shaUrl,
                 PublishedAt = publishedAt
             };

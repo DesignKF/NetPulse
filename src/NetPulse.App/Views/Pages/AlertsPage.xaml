@@ -28,7 +28,7 @@
             Margin="0,3,0,0"
             FontSize="13"
             Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-            Text="Set daily/monthly bandwidth caps with auto-block rules, approve unseen apps, and review network events"
+            Text="Set daily, weekly, or monthly bandwidth caps with auto-throttle or auto-block rules, approve unseen apps, and review network events"
           />
         </StackPanel>
 
@@ -120,15 +120,15 @@
 
           <Grid>
             <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="1.6*" />
+              <ColumnDefinition Width="1.5*" />
               <ColumnDefinition Width="10" />
-              <ColumnDefinition Width="120" />
+              <ColumnDefinition Width="110" />
               <ColumnDefinition Width="10" />
-              <ColumnDefinition Width="95" />
+              <ColumnDefinition Width="90" />
               <ColumnDefinition Width="8" />
-              <ColumnDefinition Width="80" />
+              <ColumnDefinition Width="75" />
               <ColumnDefinition Width="10" />
-              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="195" />
               <ColumnDefinition Width="10" />
               <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
@@ -160,12 +160,12 @@
               SelectedItem="{Binding ViewModel.NewQuotaUnit, Mode=TwoWay}"
             />
 
-            <CheckBox
+            <ComboBox
               Grid.Column="8"
-              VerticalAlignment="Center"
-              Content="Auto-Block app"
-              IsChecked="{Binding ViewModel.NewQuotaAutoBlock, Mode=TwoWay}"
-              ToolTip="Automatically block app via Windows Firewall when its quota is exceeded"
+              DisplayMemberPath="Label"
+              ItemsSource="{Binding ViewModel.QuotaExceedActionOptions}"
+              SelectedItem="{Binding ViewModel.SelectedExceedActionOption, Mode=TwoWay}"
+              ToolTip="Action when app exceeds quota (per-app quotas support Auto-Throttle or Auto-Block)"
             />
 
             <ui:Button
@@ -188,7 +188,7 @@
             Margin="0,12"
             HorizontalAlignment="Center"
             Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-            Text="No data quotas configured yet. Add a daily or monthly quota above."
+            Text="No data quotas configured yet. Add a daily, weekly, or monthly quota above."
             Visibility="{Binding ViewModel.HasQuotas, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Invert}"
           />
 

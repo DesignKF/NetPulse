@@ -66,6 +66,47 @@ public static class UpdateScriptBuilder
             """;
     }
 
+    public static string BuildRunInstallerAndRestartScript(
+        int currentPid,
+        string installerExePath,
+        string relaunchExePath,
+        bool runElevated)
+    {
+        if (string.IsNullOrWhiteSpace(installerExePath))
+            throw new ArgumentException("Installer executable path is required.", nameof(installerExePath));
+        if (string.IsNullOrWhiteSpace(relaunchExePath))
+            throw new ArgumentException("Relaunch executable path is required.", nameof(relaunchExePath));
+
+        var escapedInstaller = EscapePsSingleQuoted(installerExePath);
+        var escapedRelaunch = EscapePsSingleQuoted(relaunchExePath);
+        var launchCmd = runElevated
+            ? "Start-Process -FilePath $relaunch -Verb RunAs"
+            : "Start-Process -FilePath $relaunch";
+
+        return $$"""
+            $ErrorActionPreference = 'Continue'
+            $targetPid = {{currentPid}}
+            $installer = '{{escapedInstaller}}'
+            $relaunch = '{{escapedRelaunch}}'
+
+            for ($i = 0; $i -lt 60; $i++) {
+                $proc = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
+                if (-not $proc) { break }
+                Start-Sleep -Milliseconds 500
+            }
+
+            if (Test-Path -LiteralPath $installer) {
+                $proc = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/SP-' -PassThru -Wait
+                Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue
+            }
+
+            if (Test-Path -LiteralPath $relaunch) {
+                {{launchCmd}}
+            }
+            Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
+            """;
+    }
+
     public static string EscapePsSingleQuoted(string value) =>
         value.Replace("'", "''", StringComparison.Ordinal);
 }

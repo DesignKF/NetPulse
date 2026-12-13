@@ -109,9 +109,12 @@ public sealed partial class AppUpdateCoordinator : ObservableObject
                 var sizePart = result.AssetSizeBytes > 0
                     ? $" ({ByteFormatter.FormatBytes(result.AssetSizeBytes)})"
                     : string.Empty;
+                var actionHint = result.AssetKind == UpdateAssetKind.InstallerExecutable
+                    ? $"download{sizePart}, verify SHA-256, run silent setup, and relaunch automatically."
+                    : $"download{sizePart}, verify SHA-256, swap the portable executable, and relaunch automatically.";
                 StatusText = $"Update v{result.LatestVersion} available{sizePart}";
                 BannerTitle = $"NetPulse v{result.LatestVersion} Is Available";
-                BannerMessage = $"You are running v{result.CurrentVersion}. Click Update & Restart Now to download{sizePart}, verify SHA-256, and relaunch automatically.";
+                BannerMessage = $"You are running v{result.CurrentVersion}. Click Update & Restart Now to {actionHint}";
 
                 await _trackerEngine.RecordExternalAlertAsync(new AlertEvent
                 {
@@ -181,7 +184,7 @@ public sealed partial class AppUpdateCoordinator : ObservableObject
             StatusText = "Flushing telemetry and restarting NetPulse...";
             await _trackerEngine.StopAsync();
 
-            if (_updateApplier.ApplyUpdateAndRestart(downloadedPath, ElevationHelper.IsAdministrator(), out var err))
+            if (_updateApplier.ApplyUpdateAndRestart(downloadedPath, ElevationHelper.IsAdministrator(), out var err, update.AssetKind))
             {
                 RequestAppExit?.Invoke();
             }

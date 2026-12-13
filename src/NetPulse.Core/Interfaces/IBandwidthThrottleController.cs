@@ -17,4 +17,12 @@ public interface IBandwidthThrottleController
     Task RemoveAppThrottleAsync(string exePath, CancellationToken ct = default);
 
     Task ClearAllThrottlesAsync(CancellationToken ct = default);
+
+    Task SetAppQosPolicyAsync(
+        string exePath,
+        string displayName,
+        long bytesPerSecondLimit,
+        AppPriorityLevel priority,
+        CancellationToken ct = default) =>
+        SetAppThrottleAsync(exePath, displayName, bytesPerSecondLimit, ct);
 }

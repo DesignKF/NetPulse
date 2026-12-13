@@ -32,9 +32,77 @@ jobs:
       - name: Publish self-contained single-file Windows executable
         run: dotnet publish src/NetPulse.App/NetPulse.App.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/win-x64
 
-      - name: Upload NetPulse Windows executable artifact
+      - name: Package Portable Edition ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [xml]$csproj = Get-Content src/NetPulse.App/NetPulse.App.csproj
+          $appVersion = ($csproj.Project.PropertyGroup.Version | Select-Object -First 1).Trim()
+          if ([string]::IsNullOrWhiteSpace($appVersion)) { $appVersion = '1.3.0' }
+          New-Item -ItemType Directory -Force -Path dist/portable-stage, dist/portable | Out-Null
+          Copy-Item publish/win-x64/NetPulse.exe dist/portable-stage/NetPulse.exe -Force
+          New-Item -ItemType File -Force -Path dist/portable-stage/NetPulse.portable | Out-Null
+          Copy-Item installer/PORTABLE-README.txt dist/portable-stage/PORTABLE-README.txt -Force
+          $zipPath = "dist/portable/NetPulse-Portable-$appVersion-win-x64.zip"
+          if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+          Compress-Archive -Path dist/portable-stage/* -DestinationPath $zipPath -CompressionLevel Optimal
+
+      - name: Build Windows Installer (Inno Setup 6)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [xml]$csproj = Get-Content src/NetPulse.App/NetPulse.App.csproj
+          $appVersion = ($csproj.Project.PropertyGroup.Version | Select-Object -First 1).Trim()
+          if ([string]::IsNullOrWhiteSpace($appVersion)) { $appVersion = '1.3.0' }
+
+          function Find-Iscc {
+            $candidates = @(
+              'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+              'C:\Program Files\Inno Setup 6\ISCC.exe'
+            )
+            foreach ($path in $candidates) {
+              if (Test-Path $path) { return $path }
+            }
+            $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+            if ($cmd) { return $cmd.Source }
+            return $null
+          }
+
+          $iscc = Find-Iscc
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = Find-Iscc
+          }
+          if (-not $iscc) {
+            throw 'Inno Setup compiler (ISCC.exe) could not be found or installed.'
+          }
+
+          $sourceDir = (Resolve-Path 'publish/win-x64').Path
+          $outputDir = Join-Path (Get-Location).Path 'dist\installer'
+          New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
+
+          & $iscc "/DAppVersion=$appVersion" "/DSourceDir=$sourceDir" "/DOutputDir=$outputDir" installer/NetPulse.iss
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC.exe failed with exit code $LASTEXITCODE"
+          }
+
+      - name: Upload NetPulse Standalone Windows executable artifact
         uses: actions/upload-artifact@v4
         with:
           name: NetPulse-win-x64
           path: publish/win-x64/NetPulse.exe
+          if-no-files-found: error
+
+      - name: Upload NetPulse Windows Installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetPulse-Setup-win-x64
+          path: dist/installer/NetPulse-Setup-*-win-x64.exe
+          if-no-files-found: error
+
+      - name: Upload NetPulse Portable ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetPulse-Portable-win-x64
+          path: dist/portable/NetPulse-Portable-*-win-x64.zip
           if-no-files-found: error

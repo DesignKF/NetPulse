@@ -74,13 +74,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ISettingsService settingsService,
         INavigationService navigationService,
         ISnackbarService snackbarService,
-        AppUpdateCoordinator updateCoordinator)
+        AppUpdateCoordinator updateCoordinator,
+        AppPaths appPaths)
     {
         _trackerEngine = trackerEngine;
         _settingsService = settingsService;
         _navigationService = navigationService;
         _snackbarService = snackbarService;
         UpdateCoordinator = updateCoordinator;
+
+        if (appPaths.IsPortable)
+        {
+            ApplicationTitle = "NetPulse (Portable)";
+            TrayTooltip = "NetPulse Portable — Network Monitor";
+        }
 
         InitializeNavigation();
         UpdateBannerVisibility();
@@ -154,6 +161,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 Content = "History",
                 Icon = new SymbolIcon { Symbol = SymbolRegular.History24 },
                 TargetPageType = typeof(HistoryPage)
+            },
+            new NavigationViewItem
+            {
+                Content = "Network Tools",
+                Icon = new SymbolIcon { Symbol = SymbolRegular.GlobeSearch24 },
+                TargetPageType = typeof(NetworkToolsPage)
             }
         ];
 
@@ -175,10 +188,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 RequestRestore?.Invoke();
                 _navigationService.Navigate(typeof(DashboardPage));
             }),
-            CreateTrayItem("Firewall & Lockdown", (_, _) =>
+            CreateTrayItem("Firewall & Filters", (_, _) =>
             {
                 RequestRestore?.Invoke();
                 _navigationService.Navigate(typeof(FirewallPage));
+            }),
+            CreateTrayItem("Network Tools", (_, _) =>
+            {
+                RequestRestore?.Invoke();
+                _navigationService.Navigate(typeof(NetworkToolsPage));
             }),
             CreateTrayItem("Quotas & Alerts", (_, _) =>
             {

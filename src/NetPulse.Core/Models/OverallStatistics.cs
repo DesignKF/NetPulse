@@ -27,6 +27,11 @@ public sealed class OverallStatistics
     public int UnreadAlertsCount { get; init; }
     public int PendingApprovalsCount { get; init; }
     public int ActiveQuotasCount { get; init; }
+    public int CustomFiltersCount { get; init; }
+    public int ActiveScheduledRulesCount { get; init; }
+    public bool BlockerEnabled { get; init; } = true;
+    public bool LimiterEnabled { get; init; } = true;
+    public bool SchedulerEnabled { get; init; } = true;
 
     public string MonitoringMode { get; init; } = "Live ETW";
     public bool IsElevated { get; init; }

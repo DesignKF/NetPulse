@@ -4,7 +4,7 @@ namespace NetPulse.Core.Services;
 
 public static class StartupTaskXmlBuilder
 {
-    public static string BuildLogonTaskXml(string executablePath, string? userSid = null)
+    public static string BuildLogonTaskXml(string executablePath, string? userSid = null, string? arguments = null)
     {
         if (string.IsNullOrWhiteSpace(executablePath))
         {
@@ -15,12 +15,16 @@ public static class StartupTaskXmlBuilder
         var escapedCommand = EscapeXml(executablePath);
         var escapedWorkingDir = EscapeXml(workingDir);
         var escapedUserSid = string.IsNullOrWhiteSpace(userSid) ? null : EscapeXml(userSid);
+        var escapedArgs = string.IsNullOrWhiteSpace(arguments) ? null : EscapeXml(arguments.Trim());
 
         var triggerUserLine = escapedUserSid is not null
             ? $"\n      <UserId>{escapedUserSid}</UserId>"
             : string.Empty;
         var principalUserLine = escapedUserSid is not null
             ? $"\n      <UserId>{escapedUserSid}</UserId>"
+            : string.Empty;
+        var argsBlock = escapedArgs is not null
+            ? $"\n      <Arguments>{escapedArgs}</Arguments>"
             : string.Empty;
         var workingDirBlock = string.IsNullOrWhiteSpace(escapedWorkingDir)
             ? string.Empty
@@ -60,7 +64,7 @@ public static class StartupTaskXmlBuilder
               </Settings>
               <Actions Context="Author">
                 <Exec>
-                  <Command>{escapedCommand}</Command>{workingDirBlock}
+                  <Command>{escapedCommand}</Command>{argsBlock}{workingDirBlock}
                 </Exec>
               </Actions>
             </Task>

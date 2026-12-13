@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -23,6 +24,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     private readonly MainWindowViewModel _mainWindowViewModel;
     private readonly IContentDialogService _dialogService;
     private readonly ISnackbarService _snackbarService;
+    private readonly AppPaths _appPaths;
 
     private bool _suppressSave;
 
@@ -36,6 +38,9 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
 
     [ObservableProperty]
     private bool _startWithWindows;
+
+    [ObservableProperty]
+    private bool _startMinimized;
 
     [ObservableProperty]
     private bool _minimizeToTray = true;
@@ -71,7 +76,10 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     private string _databaseSizeText = "0 B";
 
     [ObservableProperty]
-    private string _appVersionText = "NetPulse v1.2.0";
+    private string _editionBadgeText = "Installed Edition";
+
+    [ObservableProperty]
+    private string _appVersionText = "NetPulse v1.3.0";
 
     public IReadOnlyList<ThemeOption> ThemeOptions { get; } =
     [
@@ -103,7 +111,8 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
         MainWindowViewModel mainWindowViewModel,
         AppUpdateCoordinator updateCoordinator,
         IContentDialogService dialogService,
-        ISnackbarService snackbarService)
+        ISnackbarService snackbarService,
+        AppPaths appPaths)
     {
         _settingsService = settingsService;
         _repository = repository;
@@ -114,11 +123,14 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
         UpdateCoordinator = updateCoordinator;
         _dialogService = dialogService;
         _snackbarService = snackbarService;
+        _appPaths = appPaths;
+
+        EditionBadgeText = appPaths.ModeLabel;
 
         var version = Assembly.GetExecutingAssembly().GetName().Version;
         AppVersionText = version is not null
-            ? $"NetPulse v{version.Major}.{version.Minor}.{version.Build} (.NET 8 • Windows 11 Fluent)"
-            : "NetPulse v1.2.0";
+            ? $"NetPulse v{version.Major}.{version.Minor}.{version.Build} ({appPaths.ModeLabel} • .NET 8)"
+            : $"NetPulse v1.3.0 ({appPaths.ModeLabel})";
 
         LoadFromSettings();
     }
@@ -213,7 +225,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
             var exePath = Environment.ProcessPath ?? string.Empty;
             if (!string.IsNullOrWhiteSpace(exePath))
             {
-                _startupManager.SetEnabled(value, exePath);
+                _startupManager.SetEnabled(value, exePath, StartMinimized ? "--minimized" : null);
             }
             SaveCurrentSettings();
         }
@@ -224,6 +236,61 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
                 ex.Message,
                 ControlAppearance.Danger,
                 new SymbolIcon(SymbolRegular.DismissCircle24),
+                TimeSpan.FromSeconds(4));
+        }
+    }
+
+    partial void OnStartMinimizedChanged(bool value)
+    {
+        if (_suppressSave) return;
+        SaveCurrentSettings();
+
+        if (!StartWithWindows)
+        {
+            return;
+        }
+
+        try
+        {
+            var exePath = Environment.ProcessPath ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(exePath))
+            {
+                _startupManager.SetEnabled(true, exePath, value ? "--minimized" : null);
+            }
+        }
+        catch (Exception ex)
+        {
+            _snackbarService.Show(
+                "Startup Argument Update Failed",
+                ex.Message,
+                ControlAppearance.Caution,
+                new SymbolIcon(SymbolRegular.Warning24),
+                TimeSpan.FromSeconds(4));
+        }
+    }
+
+    [RelayCommand]
+    private void OpenDataFolder()
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(_appPaths.DataDirectory))
+            {
+                Directory.CreateDirectory(_appPaths.DataDirectory);
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = _appPaths.DataDirectory,
+                    UseShellExecute = true
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            _snackbarService.Show(
+                "Unable to Open Data Folder",
+                ex.Message,
+                ControlAppearance.Caution,
+                new SymbolIcon(SymbolRegular.Warning24),
                 TimeSpan.FromSeconds(4));
         }
     }
@@ -309,6 +376,8 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
             var s = _settingsService.Load();
             SelectedTheme = s.Theme;
             SelectedSpeedUnit = s.SpeedUnit;
+            StartWithWindows = _startupManager.IsEnabled();
+            StartMinimized = s.StartMinimized;
             MinimizeToTray = s.MinimizeToTray;
             EnableAnimations = s.EnableAnimations;
             FluentMotion.IsEnabled = s.EnableAnimations;
@@ -319,7 +388,6 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
             AutoCheckUpdates = s.AutoCheckUpdates;
             DemoMode = _trackerEngine.IsDemoMode;
             RetentionDays = s.RetentionDays;
-            StartWithWindows = _startupManager.IsEnabled();
             DatabasePath = _repository.DatabasePath;
             DatabaseSizeText = ByteFormatter.FormatBytes(_repository.GetDatabaseSizeBytes());
         }
@@ -335,6 +403,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
         current.Theme = SelectedTheme;
         current.SpeedUnit = SelectedSpeedUnit;
         current.StartWithWindows = StartWithWindows;
+        current.StartMinimized = StartMinimized;
         current.MinimizeToTray = MinimizeToTray;
         current.EnableAnimations = EnableAnimations;
         current.ExcludeLoopbackTraffic = ExcludeLoopbackTraffic;
